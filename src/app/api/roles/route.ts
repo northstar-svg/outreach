@@ -1,35 +1,25 @@
-import { createLoxoClient } from "../../../lib/loxo/factory";
-import { LoxoAuthError } from "../../../lib/loxo/client";
+import { withLoxoClient } from "../../../lib/server/withLoxoClient";
 import { computeReplyRate, isOpenJobStatus } from "../../../lib/metrics";
-import type { LoxoCampaignRecipient } from "../../../lib/loxo/types";
+import type { LoxoClient } from "../../../lib/loxo/client";
 
-// This account's configured "open" job-status value(s). Flagged in the
-// design doc as an assumption to confirm against the real Loxo workspace —
-// adjust here once that's known.
-const OPEN_STATUS_VALUES = ["Open"];
+// This account's configured "open" job-status value(s), confirmed against
+// this account's live Loxo data (active jobs carry status.name "Active").
+// Still flagged as an assumption to confirm for any other Loxo workspace —
+// adjust here once that's known for the deploying team.
+const OPEN_STATUS_VALUES = ["Active"];
 
 export async function GET(request: Request) {
-  const apiKey = request.headers.get("X-Loxo-Api-Key");
-  if (!apiKey) {
-    return Response.json(
-      { error: "Connect your Loxo account first" },
-      { status: 400 }
-    );
-  }
-
-  const client = createLoxoClient(apiKey);
-
-  try {
+  return withLoxoClient(request, async (client: LoxoClient) => {
     const jobs = (await client.listOpenJobs()).filter((job) =>
       isOpenJobStatus(job.status, OPEN_STATUS_VALUES)
     );
-    const campaigns = await client.listCampaigns();
 
     const roles = await Promise.all(
       jobs.map(async (job) => {
-        const [candidates, stages] = await Promise.all([
+        const [candidates, stages, campaigns] = await Promise.all([
           client.getJobCandidates(job.id),
           client.listWorkflowStages(job.id),
+          client.listCampaigns(job.id),
         ]);
 
         const stageNameById = Object.fromEntries(
@@ -42,32 +32,24 @@ export async function GET(request: Request) {
           stageCounts[name] = (stageCounts[name] ?? 0) + 1;
         }
 
-        const candidateIds = new Set(candidates.map((c) => c.id));
-        const relevantRecipients: LoxoCampaignRecipient[] = [];
-        for (const campaign of campaigns) {
-          const recipients = await client.getCampaignRecipients(campaign.id);
-          relevantRecipients.push(
-            ...recipients.filter((r) => candidateIds.has(r.candidateId))
-          );
-        }
+        // Campaigns are filtered to this job already (job_id), so this is
+        // 1 call per campaign for this job rather than fetching every
+        // campaign in the agency and filtering client-side.
+        const recipientIdLists = await Promise.all(
+          campaigns.map((c) => client.getCampaignRecipientPersonIds(c.id))
+        );
+        const sentPersonIds = Array.from(new Set(recipientIdLists.flat()));
+        const respondedIds = await client.getRespondedPersonIds(sentPersonIds);
 
         return {
           roleId: job.id,
           title: job.title,
-          replyRate: computeReplyRate(relevantRecipients),
+          replyRate: computeReplyRate(sentPersonIds.length, respondedIds.size),
           stageCounts,
         };
       })
     );
 
-    return Response.json({ roles });
-  } catch (error) {
-    if (error instanceof LoxoAuthError) {
-      return Response.json(
-        { error: "Your Loxo key was rejected — please re-enter it" },
-        { status: 401 }
-      );
-    }
-    throw error;
-  }
+    return { roles };
+  });
 }

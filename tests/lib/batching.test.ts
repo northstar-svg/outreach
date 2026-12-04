@@ -18,6 +18,22 @@ describe("chunkArray", () => {
   test("returns [] for an empty array", () => {
     expect(chunkArray([], 100)).toEqual([]);
   });
+
+  test("throws instead of looping forever for a size of 0", () => {
+    expect(() => chunkArray([1, 2, 3], 0)).toThrow(/positive integer/i);
+  });
+
+  test("throws for a negative size", () => {
+    expect(() => chunkArray([1, 2, 3], -5)).toThrow(/positive integer/i);
+  });
+
+  test("throws for a non-integer size", () => {
+    expect(() => chunkArray([1, 2, 3], 1.5)).toThrow(/positive integer/i);
+  });
+
+  test("throws for a NaN size", () => {
+    expect(() => chunkArray([1, 2, 3], Number.NaN)).toThrow(/positive integer/i);
+  });
 });
 
 describe("validateCampaignBatchSize", () => {
@@ -36,6 +52,17 @@ describe("validateCampaignBatchSize", () => {
   test("accepts the default size of 50", () => {
     const result = validateCampaignBatchSize(50);
     expect(result.valid).toBe(true);
+  });
+
+  test("rejects NaN, mentioning the 20-100 range", () => {
+    const result = validateCampaignBatchSize(Number.NaN);
+    expect(result.valid).toBe(false);
+    expect(result.message).toMatch(/20-100|20 and 100|20 to 100/);
+  });
+
+  test("rejects a non-integer size", () => {
+    const result = validateCampaignBatchSize(50.5);
+    expect(result.valid).toBe(false);
   });
 });
 

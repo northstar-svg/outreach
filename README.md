@@ -23,9 +23,38 @@ outside the team, and don't link it from a public page. There's no way to
 revoke one specific person's access short of redeploying at a new URL —
 if someone shouldn't have access anymore, that's the only lever.
 
-Each person's Loxo API key lives only in their own browser (local
-storage). It's sent with each request to this app's own API routes, which
-use it to call Loxo directly and never store or log it server-side.
+Each person's Loxo API key — and their Loxo **agency slug** (see below) —
+lives only in their own browser (local storage). Both are sent with each
+request to this app's own API routes, which use them to call Loxo
+directly and never store or log either server-side. If you ever need to
+switch accounts or re-enter a key, click **Change key** at the top of the
+dashboard.
+
+## Before you rely on this for production use
+
+This app's calls to Loxo's REST API (`src/lib/loxo/client.ts`) were built
+and corrected against one real Loxo account's live data, using a Loxo
+connector available during development — not against Loxo's own written
+API reference, which wasn't reachable from that session. Most endpoints
+were confirmed this way (jobs, candidates, workflow stages, person lists,
+campaigns, campaign recipients, activity types). Two things remain
+**unverified** and should be smoke-tested against one real, low-stakes job
+before team-wide rollout:
+
+- **Move stage**: the underlying Loxo data shows pipeline-stage changes
+  are normally recorded as activity events (sometimes several different
+  activity types can trigger the same stage), not as a single "set stage"
+  field. This app calls a direct stage-set endpoint, which may or may not
+  exist as such in Loxo's real write API. If it doesn't, move-stage
+  actions will fail cleanly (reported as per-candidate failures, not silent
+  no-ops) rather than corrupt anything — but confirm with one test
+  candidate first.
+- **Reply rate**: Loxo's campaign-recipients data has no sent/replied
+  timestamps, so "replied" here means "has at least one logged *Responded*
+  activity," with no check that it happened after that specific campaign
+  send. This can read slightly high (e.g. if someone replied to a call
+  rather than the campaign email) but is a display metric, not something
+  that moves data.
 
 ## Local setup
 
@@ -46,15 +75,18 @@ npm run test:watch   # re-runs on file changes
 ## Getting your Loxo API key into the dashboard
 
 1. Generate a personal API key from your own Loxo account settings.
-2. Open the dashboard (`/dashboard`) in your browser.
-3. The first time, you'll see a "Loxo API key" field — paste your key in
-   and click **Connect**.
-4. Your key is now stored in that browser only. You won't need to re-enter
-   it unless you clear your browser's storage or switch devices/browsers.
+2. Find your **agency slug** — the part of your Loxo URL right after
+   `app.loxo.co/`, e.g. `acme-staffing` in `app.loxo.co/acme-staffing/...`.
+3. Open the dashboard (`/dashboard`) in your browser.
+4. The first time, you'll see "Loxo API key" and "Agency slug" fields —
+   fill both in and click **Connect**.
+5. Both are now stored in that browser only. You won't need to re-enter
+   them unless you clear your browser's storage, switch devices/browsers,
+   or click **Change key**.
 
 If the dashboard ever shows "Your Loxo key was rejected — please
-re-enter it," your key has expired or been revoked in Loxo — generate a
-new one and repeat the steps above.
+re-enter it," your key has expired or been revoked in Loxo — click
+**Change key**, generate a new one, and repeat the steps above.
 
 ## Deploying to Vercel
 
@@ -93,3 +125,14 @@ Future deploys happen automatically on every push to `main`.
   you've already set up in Loxo itself.
 - Replace Loxo as your system of record, or replace the Claude project
   your team uses for candidate ranking.
+
+## Known limitations
+
+- **Very large lists/pipelines may be truncated.** Candidate lists are
+  fetched one page at a time; a saved search or job pipeline with several
+  hundred candidates may only show/act on the first page's worth until
+  this app follows Loxo's pagination cursor fully (not yet implemented).
+- **"Add to campaign" shows every campaign**, not just ones already linked
+  to the role you're viewing — on this account's data most campaigns
+  aren't linked to a specific job, so filtering by role would often leave
+  the list empty.

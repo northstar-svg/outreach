@@ -1,12 +1,11 @@
-import type { LoxoCampaignRecipient } from "./loxo/types";
-
-export function computeReplyRate(recipients: LoxoCampaignRecipient[]): number {
-  const sent = recipients.filter((r) => r.sentAt !== null).length;
-  if (sent === 0) return 0;
-  const replied = recipients.filter(
-    (r) => r.sentAt !== null && r.repliedAt !== null
-  ).length;
-  return Math.round((replied / sent) * 1000) / 10;
+// Loxo's campaign_recipients resource carries no sent/replied timestamps
+// (confirmed against this account's live data), so the caller computes
+// both counts itself — sent from campaign recipients, responded from
+// LoxoClient.getRespondedPersonIds — rather than this function inspecting
+// per-recipient records.
+export function computeReplyRate(sentCount: number, respondedCount: number): number {
+  if (sentCount === 0) return 0;
+  return Math.round((respondedCount / sentCount) * 1000) / 10;
 }
 
 export function isOpenJobStatus(

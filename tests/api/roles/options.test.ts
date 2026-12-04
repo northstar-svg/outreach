@@ -6,31 +6,37 @@ function mockRequest(headers: Record<string, string> = {}): Request {
   return new Request("http://localhost/api/roles/job-1/options", { headers });
 }
 
+const AUTH_HEADERS = {
+  "X-Loxo-Api-Key": "good-key",
+  "X-Loxo-Agency-Slug": "acme-staffing",
+};
+
 describe("GET /api/roles/[roleId]/options", () => {
   afterEach(() => {
     vi.resetModules();
     vi.doUnmock(FACTORY_PATH);
   });
 
-  test("returns 400 when no X-Loxo-Api-Key header is present", async () => {
+  test("returns 400 when no credentials are present", async () => {
     const { GET } = await import("../../../src/app/api/roles/[roleId]/options/route");
     const res = await GET(mockRequest(), { params: Promise.resolve({ roleId: "job-1" }) });
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Connect your Loxo account first" });
   });
 
-  test("returns saved searches, campaigns, and this role's workflow stages", async () => {
+  test("returns saved searches, all campaigns (unscoped by job), and this role's workflow stages", async () => {
+    const listCampaigns = vi.fn().mockResolvedValue([{ id: "camp-1", name: "Outreach" }]);
     vi.doMock(FACTORY_PATH, () => ({
       createLoxoClient: () => ({
         listSavedSearches: vi.fn().mockResolvedValue([{ id: "search-1", name: "All open" }]),
-        listCampaigns: vi.fn().mockResolvedValue([{ id: "camp-1", name: "Outreach" }]),
+        listCampaigns,
         listWorkflowStages: vi.fn().mockResolvedValue([{ id: "stage-1", name: "Shortlisted" }]),
       }),
     }));
     vi.resetModules();
     const { GET } = await import("../../../src/app/api/roles/[roleId]/options/route");
 
-    const res = await GET(mockRequest({ "X-Loxo-Api-Key": "good-key" }), {
+    const res = await GET(mockRequest(AUTH_HEADERS), {
       params: Promise.resolve({ roleId: "job-1" }),
     });
 
@@ -40,5 +46,6 @@ describe("GET /api/roles/[roleId]/options", () => {
       campaigns: [{ id: "camp-1", name: "Outreach" }],
       workflowStages: [{ id: "stage-1", name: "Shortlisted" }],
     });
+    expect(listCampaigns).toHaveBeenCalledWith();
   });
 });

@@ -5,12 +5,16 @@ export interface LoxoJob {
 }
 
 export interface LoxoCandidate {
+  // Loxo's "candidate" (candidates_job_index) is a join between a person
+  // and one job's pipeline. `id` is that join's own id (job-scoped: use it
+  // for stage moves within this job). `personId` is the underlying person
+  // (use it anywhere Loxo keys by person, e.g. campaign enrollment).
   id: string;
+  personId: string;
   name: string;
   email: string;
   phone: string;
   currentStageId: string;
-  currentStageEnteredAt: string;
 }
 
 export interface LoxoWorkflowStage {
@@ -18,6 +22,10 @@ export interface LoxoWorkflowStage {
   name: string;
 }
 
+// The app's domain name for what Loxo itself calls a "person list" — kept
+// as the public name here since the rest of the app (routes, UI, the
+// design doc) already talks in terms of "saved search" and renaming it
+// pervasively isn't worth the diff; only the backing Loxo resource changed.
 export interface LoxoSavedSearch {
   id: string;
   name: string;
@@ -26,10 +34,4 @@ export interface LoxoSavedSearch {
 export interface LoxoCampaign {
   id: string;
   name: string;
-}
-
-export interface LoxoCampaignRecipient {
-  candidateId: string;
-  sentAt: string | null;
-  repliedAt: string | null;
 }

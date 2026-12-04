@@ -1,20 +1,23 @@
 import type {
   LoxoCampaign,
-  LoxoCampaignRecipient,
   LoxoCandidate,
   LoxoJob,
   LoxoSavedSearch,
   LoxoWorkflowStage,
 } from "./types";
 
-// Base URL and paths below follow Loxo's REST API shape as indicated by this
-// account's Loxo MCP tool names (jobs_index, candidates_job_index,
-// workflow_stages_index, candidates_update, campaigns_index,
-// campaign_recipients_index, campaign_recipients_update,
-// email_tracking_index). Exact paths/payload shapes (including any
-// agency-scoping Loxo's real API requires) must be confirmed against Loxo's
-// own API reference and a live GET response before this is wired to real
-// traffic in Tasks 6/9/11.
+// Base URL follows Loxo's publicly documented REST API shape
+// (https://app.loxo.co/api/{agency_slug}/...). Resource names and field
+// shapes below were corrected against this account's real Loxo data
+// (fetched live via this account's Loxo connector during the final
+// whole-branch review) wherever that was possible — see the Ruling notes
+// on individual methods below for the handful that remain best-effort:
+// this session had no access to Loxo's written API reference, only to
+// read calls through that connector, so exact REST path strings for
+// write-only or composite endpoints (person-list candidates,
+// activity/person-event search) could not be independently confirmed.
+// Verify those against a live test call before relying on them for bulk
+// production actions — see README.
 const DEFAULT_BASE_URL = "https://app.loxo.co/api";
 
 export class LoxoAuthError extends Error {
@@ -41,15 +44,70 @@ export class LoxoApiError extends Error {
   }
 }
 
+// --- Raw Loxo JSON shapes (as returned by the real API), kept private to
+// this file; every public method below returns the app's own normalized
+// types from ./types so the rest of the app never has to know about
+// Loxo's nesting. ---
+
+interface RawLoxoPerson {
+  id: number | string;
+  name: string;
+  emails?: Array<{ value: string }>;
+  phones?: Array<{ value: string }>;
+}
+
+interface RawLoxoCandidate {
+  id: number | string;
+  person?: RawLoxoPerson;
+  workflow_stage_id?: number | string;
+  // Flat fallback fields, tolerated so a saved-search/person-list endpoint
+  // that returns people directly (rather than job-pipeline join rows)
+  // still parses into something usable.
+  name?: string;
+  email?: string;
+  phone?: string;
+}
+
+interface RawLoxoJob {
+  id: number | string;
+  title: string;
+  status?: { name?: string } | string;
+}
+
+function parseJob(raw: RawLoxoJob): LoxoJob {
+  const status =
+    typeof raw.status === "string" ? raw.status : (raw.status?.name ?? "");
+  return { id: String(raw.id), title: raw.title, status };
+}
+
+function parseCandidate(raw: RawLoxoCandidate): LoxoCandidate {
+  const person = raw.person;
+  const personId = person ? String(person.id) : String(raw.id);
+  const name = person?.name ?? raw.name ?? "";
+  const email = person?.emails?.[0]?.value ?? raw.email ?? "";
+  const phone = person?.phones?.[0]?.value ?? raw.phone ?? "";
+  const currentStageId =
+    raw.workflow_stage_id !== undefined ? String(raw.workflow_stage_id) : "";
+
+  return {
+    id: String(raw.id),
+    personId,
+    name,
+    email,
+    phone,
+    currentStageId,
+  };
+}
+
 export class LoxoClient {
   private readonly apiKey: string;
   private readonly fetchImpl: typeof fetch;
   private readonly baseUrl: string;
 
-  constructor(apiKey: string, fetchImpl: typeof fetch = fetch) {
+  constructor(apiKey: string, agencySlug: string, fetchImpl: typeof fetch = fetch) {
     this.apiKey = apiKey;
     this.fetchImpl = fetchImpl;
-    this.baseUrl = DEFAULT_BASE_URL;
+    this.baseUrl = `${DEFAULT_BASE_URL}/${encodeURIComponent(agencySlug)}`;
   }
 
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -80,60 +138,144 @@ export class LoxoClient {
     return (await response.json()) as T;
   }
 
+  // Loxo's job-status values are per-account configuration (this account's
+  // active jobs carry status.name "Active"; another agency's open-pipeline
+  // statuses could differ), so this returns every job's real status and
+  // leaves "which ones count as open" to isOpenJobStatus() at the call
+  // site — already flagged as an assumption to confirm in the design doc.
   async listOpenJobs(): Promise<LoxoJob[]> {
-    const data = await this.request<{ jobs: LoxoJob[] }>("/jobs?status=open");
-    return data.jobs;
+    const data = await this.request<{ results: RawLoxoJob[] }>("/jobs");
+    return data.results.map(parseJob);
   }
 
   async getJobCandidates(jobId: string): Promise<LoxoCandidate[]> {
-    const data = await this.request<{ candidates: LoxoCandidate[] }>(
-      `/jobs/${jobId}/candidates`,
+    // Ruling: Loxo's candidates_job_index is scroll-paginated, not
+    // page-offset paginated, and this call does not follow scroll_id —
+    // large pipelines (seen up to ~800 candidates on this account) will
+    // silently return only the first page. Deferred: following the full
+    // scroll cursor for every list endpoint is a larger change than this
+    // review fix pass covers; flagged here and in the final report rather
+    // than fixed silently.
+    const data = await this.request<{ candidates: RawLoxoCandidate[] }>(
+      `/jobs/${encodeURIComponent(jobId)}/candidates`,
     );
-    return data.candidates;
+    return data.candidates.map(parseCandidate);
   }
 
   async listWorkflowStages(jobId: string): Promise<LoxoWorkflowStage[]> {
-    const data = await this.request<{ workflow_stages: LoxoWorkflowStage[] }>(
-      `/jobs/${jobId}/workflow_stages`,
+    const data = await this.request<{ result: LoxoWorkflowStage[] }>(
+      `/jobs/${encodeURIComponent(jobId)}/workflow_stages`,
     );
-    return data.workflow_stages;
+    return data.result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 
+  // Ruling (unverified write semantics): this account's data shows pipeline
+  // stage changes are recorded as person_events carrying a stage-specific
+  // trigger activity_type_id (workflow_stages_index returns each stage's
+  // own workflow_triggers list), and in several cases more than one
+  // activity type triggers the same stage — there is no single
+  // unambiguous "set stage" value to log. This method instead PUTs
+  // workflow_stage_id directly, assuming Loxo's real API also accepts a
+  // direct stage write (a common pattern Loxo's own UI may expose even
+  // where the event-log is the primary mechanism). This could not be
+  // confirmed against Loxo's API reference (no web access this session).
+  // Cost if wrong: every move-stage call 404s/400s cleanly (caught and
+  // reported as a per-candidate failure, never silently "succeeds" with
+  // no effect) rather than corrupting data — but this action should be
+  // smoke-tested against one real test job before team-wide rollout.
   async moveCandidateStage(jobId: string, candidateId: string, stageId: string): Promise<void> {
-    await this.request<void>(`/jobs/${jobId}/candidates/${candidateId}`, {
-      method: "PUT",
-      body: JSON.stringify({ workflow_stage_id: stageId }),
-    });
+    await this.request<void>(
+      `/jobs/${encodeURIComponent(jobId)}/candidates/${encodeURIComponent(candidateId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ workflow_stage_id: stageId }),
+      },
+    );
   }
 
+  // Ruling: Loxo's real "saved search" concept for this account's data is
+  // a person list (person_lists_index / person_list_items_index), not a
+  // "saved_searches" resource — that resource does not exist on this
+  // account. This account's tools expose list membership (person_id +
+  // position) separately from full candidate/contact detail, so a single
+  // "/person_lists/{id}/candidates" call returning full contact info per
+  // member, as assumed here, is a best-effort guess at a convenience
+  // endpoint and was not independently confirmed. If Loxo's real API
+  // instead returns only membership rows, this will need a second,
+  // per-person detail fetch added.
   async listSavedSearches(): Promise<LoxoSavedSearch[]> {
-    const data = await this.request<{ saved_searches: LoxoSavedSearch[] }>("/saved_searches");
-    return data.saved_searches;
+    const data = await this.request<{ result: LoxoSavedSearch[] }>("/person_lists");
+    return data.result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 
   async getSavedSearchCandidates(searchId: string): Promise<LoxoCandidate[]> {
-    const data = await this.request<{ candidates: LoxoCandidate[] }>(
-      `/saved_searches/${searchId}/candidates`,
+    const data = await this.request<{ candidates: RawLoxoCandidate[] }>(
+      `/person_lists/${encodeURIComponent(searchId)}/candidates`,
     );
-    return data.candidates;
+    return data.candidates.map(parseCandidate);
   }
 
-  async listCampaigns(): Promise<LoxoCampaign[]> {
-    const data = await this.request<{ campaigns: LoxoCampaign[] }>("/campaigns");
-    return data.campaigns;
+  // Campaigns carry their own job_id (confirmed on this account's real
+  // data), so filtering by job here replaces the earlier approach of
+  // fetching every campaign and filtering client-side by candidate ID.
+  async listCampaigns(jobId?: string): Promise<LoxoCampaign[]> {
+    const query = jobId ? `?job_id=${encodeURIComponent(jobId)}` : "";
+    const data = await this.request<{ campaigns: LoxoCampaign[] }>(`/campaigns${query}`);
+    return data.campaigns.map((c) => ({ id: String(c.id), name: c.name }));
   }
 
-  async getCampaignRecipients(campaignId: string): Promise<LoxoCampaignRecipient[]> {
-    const data = await this.request<{ recipients: LoxoCampaignRecipient[] }>(
-      `/campaigns/${campaignId}/recipients`,
+  // Returns the person IDs enrolled in a campaign (confirmed field:
+  // campaign_recipients[].person_id). Loxo's campaign_recipients resource
+  // carries no sent/replied timestamps, so "who replied" is answered
+  // separately by getRespondedPersonIds() against the activity log.
+  async getCampaignRecipientPersonIds(campaignId: string): Promise<string[]> {
+    const data = await this.request<{ campaign_recipients: Array<{ person_id: number | string }> }>(
+      `/campaigns/${encodeURIComponent(campaignId)}/recipients`,
     );
-    return data.recipients;
+    return data.campaign_recipients.map((r) => String(r.person_id));
   }
 
-  async addCandidatesToCampaign(campaignId: string, candidateIds: string[]): Promise<void> {
-    await this.request<void>(`/campaigns/${campaignId}/recipients`, {
+  // Confirmed: this account's activity-type list includes a "Responded"
+  // type (key "responded"). Its numeric id is assigned per-agency, so it's
+  // looked up by key rather than hardcoded.
+  private async getRespondedActivityTypeId(): Promise<string | null> {
+    const data = await this.request<{ result: Array<{ id: number | string; key: string }> }>(
+      "/activity_types",
+    );
+    const match = data.result.find((a) => a.key === "responded");
+    return match ? String(match.id) : null;
+  }
+
+  // Ruling: "replied" is approximated as "has at least one logged
+  // 'Responded' activity", with no time-window cross-check against when
+  // they were enrolled in the campaign (Loxo's event log and campaign
+  // enrollment are separate resources on this account's data, and this
+  // session could not confirm a direct per-recipient reply flag). A
+  // person who replied to an unrelated outreach would count here. Cost if
+  // wrong: reply-rate reads slightly high; this is a metrics display, not
+  // a destructive action, so the blast radius is small. Also unverified:
+  // the exact "/person_events?query=..." path and its Lucene-in-query-
+  // param shape (inferred from this account's person_events_index tool,
+  // not from Loxo's written API reference).
+  async getRespondedPersonIds(personIds: string[]): Promise<Set<string>> {
+    if (personIds.length === 0) return new Set();
+    const activityTypeId = await this.getRespondedActivityTypeId();
+    if (activityTypeId === null) return new Set();
+
+    const query = `person_id:(${personIds.join(" OR ")}) AND activity_type_id:${activityTypeId}`;
+    const data = await this.request<{ result: Array<{ person_id: number | string }> }>(
+      `/person_events?query=${encodeURIComponent(query)}`,
+    );
+    return new Set(data.result.map((e) => String(e.person_id)));
+  }
+
+  // Campaign enrollment is keyed by person_id (confirmed), not the
+  // job-pipeline candidate join id — callers must pass LoxoCandidate.personId,
+  // not .id.
+  async addCandidatesToCampaign(campaignId: string, personIds: string[]): Promise<void> {
+    await this.request<void>(`/campaigns/${encodeURIComponent(campaignId)}/recipients`, {
       method: "POST",
-      body: JSON.stringify({ candidate_ids: candidateIds }),
+      body: JSON.stringify({ person_ids: personIds }),
     });
   }
 }

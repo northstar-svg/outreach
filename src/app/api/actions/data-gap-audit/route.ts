@@ -1,42 +1,38 @@
-import { createLoxoClient } from "../../../../lib/loxo/factory";
+import { withLoxoClient, RouteValidationError } from "../../../../lib/server/withLoxoClient";
 import type { LoxoCandidate } from "../../../../lib/loxo/types";
 
 type AuditField = "email" | "phone";
 const VALID_FIELDS: AuditField[] = ["email", "phone"];
 
 interface DataGapAuditRequestBody {
-  savedSearchId: string;
-  field: string;
+  savedSearchId?: string;
+  field?: string;
 }
 
 function isMissing(candidate: LoxoCandidate, field: AuditField): boolean {
-  return candidate[field].trim() === "";
+  const value = candidate[field];
+  return value === null || value === undefined || value.trim() === "";
 }
 
 export async function POST(request: Request) {
-  const apiKey = request.headers.get("X-Loxo-Api-Key");
-  if (!apiKey) {
-    return Response.json(
-      { error: "Connect your Loxo account first" },
-      { status: 400 }
-    );
-  }
+  return withLoxoClient(request, async (client) => {
+    const { savedSearchId, field }: DataGapAuditRequestBody = await request
+      .json()
+      .catch(() => ({}));
 
-  const { savedSearchId, field }: DataGapAuditRequestBody = await request.json();
+    if (!savedSearchId) {
+      throw new RouteValidationError(400, "savedSearchId is required");
+    }
+    if (!field || !VALID_FIELDS.includes(field as AuditField)) {
+      throw new RouteValidationError(400, `field must be one of: ${VALID_FIELDS.join(", ")}`);
+    }
 
-  if (!VALID_FIELDS.includes(field as AuditField)) {
-    return Response.json(
-      { error: `field must be one of: ${VALID_FIELDS.join(", ")}` },
-      { status: 400 }
-    );
-  }
+    const candidates = await client.getSavedSearchCandidates(savedSearchId);
 
-  const client = createLoxoClient(apiKey);
-  const candidates = await client.getSavedSearchCandidates(savedSearchId);
+    const missing = candidates
+      .filter((candidate) => isMissing(candidate, field as AuditField))
+      .map((candidate) => ({ candidateId: candidate.id, name: candidate.name }));
 
-  const missing = candidates
-    .filter((candidate) => isMissing(candidate, field as AuditField))
-    .map((candidate) => ({ candidateId: candidate.id, name: candidate.name }));
-
-  return Response.json({ missing });
+    return { missing };
+  });
 }

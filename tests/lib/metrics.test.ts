@@ -1,26 +1,13 @@
 import { describe, expect, test } from "vitest";
 import { computeReplyRate, isOpenJobStatus, replyRateColor } from "../../src/lib/metrics";
-import type { LoxoCampaignRecipient } from "../../src/lib/loxo/types";
-
-function recipient(sent: boolean, replied: boolean): LoxoCampaignRecipient {
-  return {
-    candidateId: "c1",
-    sentAt: sent ? "2026-01-01T00:00:00Z" : null,
-    repliedAt: replied ? "2026-01-02T00:00:00Z" : null,
-  };
-}
 
 describe("computeReplyRate", () => {
-  test("returns 0 for an empty list, not NaN", () => {
-    expect(computeReplyRate([])).toBe(0);
+  test("returns 0 for zero sent, not NaN/Infinity", () => {
+    expect(computeReplyRate(0, 0)).toBe(0);
   });
 
   test("returns 30 for 10 sent / 3 replied", () => {
-    const recipients: LoxoCampaignRecipient[] = [
-      ...Array.from({ length: 3 }, () => recipient(true, true)),
-      ...Array.from({ length: 7 }, () => recipient(true, false)),
-    ];
-    expect(computeReplyRate(recipients)).toBe(30);
+    expect(computeReplyRate(10, 3)).toBe(30);
   });
 });
 

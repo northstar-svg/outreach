@@ -1,11 +1,9 @@
-import { createLoxoClient } from "../../../../lib/loxo/factory";
-import { chunkArray, STAGE_MOVE_BATCH_DEFAULT } from "../../../../lib/batching";
+import { withLoxoClient, RouteValidationError } from "../../../../lib/server/withLoxoClient";
 
 interface MoveStageRequestBody {
-  jobId: string;
-  savedSearchId: string;
-  targetStageId: string;
-  batchSize?: number;
+  jobId?: string;
+  candidateIds?: string[];
+  targetStageId?: string;
 }
 
 interface Failure {
@@ -13,44 +11,44 @@ interface Failure {
   error: string;
 }
 
+// Processes exactly one batch per request — the client (ActionPanel) owns
+// chunking a saved search's full candidate list and looping over batches,
+// so it can show real incremental progress and so a batch is never larger
+// than what the user actually chose (final-review Important #9/#10, and
+// the client-driven-batches fix that also makes campaign-add's guardrail
+// in that route meaningful).
 export async function POST(request: Request) {
-  const apiKey = request.headers.get("X-Loxo-Api-Key");
-  if (!apiKey) {
-    return Response.json(
-      { error: "Connect your Loxo account first" },
-      { status: 400 }
-    );
-  }
+  return withLoxoClient(request, async (client) => {
+    const body: MoveStageRequestBody = await request.json().catch(() => ({}));
+    const { jobId, candidateIds, targetStageId } = body;
 
-  const { jobId, savedSearchId, targetStageId, batchSize }: MoveStageRequestBody =
-    await request.json();
-  const effectiveBatchSize = batchSize ?? STAGE_MOVE_BATCH_DEFAULT;
+    if (!jobId || !targetStageId || !Array.isArray(candidateIds) || candidateIds.length === 0) {
+      throw new RouteValidationError(
+        400,
+        "jobId, targetStageId, and a non-empty candidateIds array are required"
+      );
+    }
 
-  const client = createLoxoClient(apiKey);
-  const candidates = await client.getSavedSearchCandidates(savedSearchId);
-  const batches = chunkArray(candidates, effectiveBatchSize);
+    let succeeded = 0;
+    const failures: Failure[] = [];
 
-  let succeeded = 0;
-  const failures: Failure[] = [];
-
-  for (const batch of batches) {
-    for (const candidate of batch) {
+    for (const candidateId of candidateIds) {
       try {
-        await client.moveCandidateStage(jobId, candidate.id, targetStageId);
+        await client.moveCandidateStage(jobId, candidateId, targetStageId);
         succeeded += 1;
       } catch (error) {
         failures.push({
-          candidateId: candidate.id,
+          candidateId,
           error: error instanceof Error ? error.message : String(error),
         });
       }
     }
-  }
 
-  return Response.json({
-    total: candidates.length,
-    succeeded,
-    failed: failures.length,
-    failures,
+    return {
+      total: candidateIds.length,
+      succeeded,
+      failed: failures.length,
+      failures,
+    };
   });
 }
