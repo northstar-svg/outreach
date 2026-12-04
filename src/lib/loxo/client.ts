@@ -11,23 +11,21 @@ import type {
 // account's Loxo MCP tool names (jobs_index, candidates_job_index,
 // workflow_stages_index, candidates_update, campaigns_index,
 // campaign_recipients_index, campaign_recipients_update,
-// email_tracking_index). Loxo scopes its API under an agency slug
-// (https://app.loxo.co/api/<agency_slug>/...); exact paths/payload shapes
-// must be confirmed against Loxo's own API reference and a live GET
-// response before this is wired to real traffic.
+// email_tracking_index). Exact paths/payload shapes (including any
+// agency-scoping Loxo's real API requires) must be confirmed against Loxo's
+// own API reference and a live GET response before this is wired to real
+// traffic in Tasks 6/9/11.
 const DEFAULT_BASE_URL = "https://app.loxo.co/api";
-
-function agencySlug(): string {
-  return process.env.LOXO_AGENCY_SLUG ?? "";
-}
 
 export class LoxoAuthError extends Error {
   readonly status: number;
+  readonly body: string;
 
   constructor(status: number, body: string) {
     super(`Loxo API authentication failed (status ${status}): ${body}`);
     this.name = "LoxoAuthError";
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -51,7 +49,7 @@ export class LoxoClient {
   constructor(apiKey: string, fetchImpl: typeof fetch = fetch) {
     this.apiKey = apiKey;
     this.fetchImpl = fetchImpl;
-    this.baseUrl = `${DEFAULT_BASE_URL}/${agencySlug()}`;
+    this.baseUrl = DEFAULT_BASE_URL;
   }
 
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -62,8 +60,8 @@ export class LoxoClient {
     }
 
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method: options.method ?? "GET",
       ...options,
+      method: options.method ?? "GET",
       headers,
     });
 
