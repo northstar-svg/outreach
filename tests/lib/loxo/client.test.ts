@@ -457,6 +457,24 @@ describe("LoxoClient#removePersonFromList", () => {
   });
 });
 
+describe("LoxoClient#searchCandidates", () => {
+  it("builds the structured query params for searchCandidates", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ candidates: [] }));
+    const client = new LoxoClient("k", "acme-staffing", fetchMock);
+    await client.searchCandidates({
+      ownerIds: ["1", "2"],
+      jobStatusIds: ["5"],
+      workflowStageIds: ["9"],
+      excludeRejected: true,
+    });
+    const url = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(url.searchParams.getAll("person_owned_by_ids[]")).toEqual(["1", "2"]);
+    expect(url.searchParams.getAll("job_status_ids[]")).toEqual(["5"]);
+    expect(url.searchParams.getAll("workflow_stage_ids[]")).toEqual(["9"]);
+    expect(url.searchParams.get("exclude_rejected")).toBe("true");
+  });
+});
+
 describe("LoxoClient error handling", () => {
   it("throws LoxoAuthError when the response status is 401", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("unauthorized", { status: 401 }));

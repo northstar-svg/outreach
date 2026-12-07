@@ -4,6 +4,7 @@ import type {
   LoxoJob,
   LoxoSavedSearch,
   LoxoWorkflowStage,
+  NamedOption,
 } from "./types";
 
 // Base URL follows Loxo's publicly documented REST API shape
@@ -361,5 +362,42 @@ export class LoxoClient {
     await this.request<void>(`/person_list_items/${encodeURIComponent(String(membership.id))}`, {
       method: "DELETE",
     });
+  }
+
+  // Confirmed real structured params on candidates_index for this account.
+  // Absent filters are omitted entirely (never sent as an empty array) so
+  // "no owner filter chosen" doesn't accidentally become "match zero
+  // owners".
+  async searchCandidates(filters: {
+    ownerIds?: string[];
+    jobStatusIds?: string[];
+    workflowStageIds?: string[];
+    excludeRejected?: boolean;
+  }): Promise<LoxoCandidate[]> {
+    const params = new URLSearchParams();
+    for (const id of filters.ownerIds ?? []) params.append("person_owned_by_ids[]", id);
+    for (const id of filters.jobStatusIds ?? []) params.append("job_status_ids[]", id);
+    for (const id of filters.workflowStageIds ?? []) params.append("workflow_stage_ids[]", id);
+    if (filters.excludeRejected) params.set("exclude_rejected", "true");
+
+    const query = params.toString();
+    const data = await this.request<{ candidates: RawLoxoCandidate[] }>(
+      `/candidates${query ? `?${query}` : ""}`,
+    );
+    return data.candidates.map(parseCandidate);
+  }
+
+  async listUsers(): Promise<NamedOption[]> {
+    const data = await this.request<{ result: Array<{ id: number | string; name: string }> }>(
+      "/users",
+    );
+    return data.result.map((u) => ({ id: String(u.id), name: u.name }));
+  }
+
+  async listJobStatuses(): Promise<NamedOption[]> {
+    const data = await this.request<{ result: Array<{ id: number | string; name: string }> }>(
+      "/job_statuses",
+    );
+    return data.result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 }

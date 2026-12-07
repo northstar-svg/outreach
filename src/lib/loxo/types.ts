@@ -41,3 +41,11 @@ export interface LoxoCampaign {
   id: string;
   name: string;
 }
+
+// Shared { id, name } shape for simple option lists (owners, job statuses,
+// jobs-as-targets, etc.) surfaced by the options route and consumed by
+// ActionPanel's dropdowns.
+export interface NamedOption {
+  id: string;
+  name: string;
+}

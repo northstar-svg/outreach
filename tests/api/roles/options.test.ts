@@ -31,6 +31,12 @@ describe("GET /api/roles/[roleId]/options", () => {
         listSavedSearches: vi.fn().mockResolvedValue([{ id: "search-1", name: "All open" }]),
         listCampaigns,
         listWorkflowStages: vi.fn().mockResolvedValue([{ id: "stage-1", name: "Shortlisted" }]),
+        listUsers: vi.fn().mockResolvedValue([{ id: "user-1", name: "Alex" }]),
+        listJobStatuses: vi.fn().mockResolvedValue([{ id: "status-1", name: "Active" }]),
+        listOpenJobs: vi.fn().mockResolvedValue([
+          { id: "job-1", title: "This role", status: "Active" },
+          { id: "job-2", title: "Other role", status: "Active" },
+        ]),
       }),
     }));
     vi.resetModules();
@@ -45,6 +51,9 @@ describe("GET /api/roles/[roleId]/options", () => {
       savedSearches: [{ id: "search-1", name: "All open" }],
       campaigns: [{ id: "camp-1", name: "Outreach" }],
       workflowStages: [{ id: "stage-1", name: "Shortlisted" }],
+      owners: [{ id: "user-1", name: "Alex" }],
+      jobStatuses: [{ id: "status-1", name: "Active" }],
+      jobs: [{ id: "job-2", name: "Other role" }],
     });
     expect(listCampaigns).toHaveBeenCalledWith();
   });
