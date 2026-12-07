@@ -307,4 +307,59 @@ export class LoxoClient {
       body: JSON.stringify({ person_ids: personIds }),
     });
   }
+
+  // Ruling (unverified write path, same category as moveCandidateStage):
+  // the MCP tool for this account exposes "apply to job" as job_id + name +
+  // email + phone with no separate "existing candidate id" field — Loxo
+  // looks the person up by email server-side. This assumes Loxo's REST API
+  // exposes the same operation at POST /jobs/{id}/apply. Cost if wrong: the
+  // call 404s/400s cleanly (caught as a per-candidate failure), not a
+  // silent no-op or data corruption.
+  async applyCandidateToJob(
+    jobId: string,
+    candidate: { name: string; email: string; phone: string },
+  ): Promise<void> {
+    await this.request<void>(`/jobs/${encodeURIComponent(jobId)}/apply`, {
+      method: "POST",
+      body: JSON.stringify(candidate),
+    });
+  }
+
+  // POST /person_list_items with { person_id, person_list_item: { person_list_id } }
+  // — matches person_list_items_create's parameter shape exactly (position
+  // omitted: appends to the end of the list, Loxo's own default).
+  async addPersonToList(personId: string, listId: string): Promise<void> {
+    await this.request<void>("/person_list_items", {
+      method: "POST",
+      body: JSON.stringify({
+        person_id: personId,
+        person_list_item: { person_list_id: listId },
+      }),
+    });
+  }
+
+  // Ruling (unverified REST shape): person_list_items_destroy takes the
+  // membership's own id, not (person_id, list_id) — so removal is a
+  // look-up-then-delete: GET /person_list_items?person_id={personId} (shape
+  // assumed from person_list_items_index's person_id-only input), find the
+  // row whose person_list_id matches, then DELETE
+  // /person_list_items/{that row's id}. Two Loxo calls per person removed —
+  // accepted here because remove-from-list is the plan's explicitly
+  // lower-volume, deliberate action (see design doc), not a high-frequency
+  // bulk path like campaign-add. Throws a plain Error("... not a member of
+  // that list") when no matching row is found, so the route surfaces a
+  // clear per-person failure instead of a confusing 404 from a DELETE that
+  // never happened.
+  async removePersonFromList(personId: string, listId: string): Promise<void> {
+    const data = await this.request<{
+      result: Array<{ id: number | string; person_list_id: number | string }>;
+    }>(`/person_list_items?person_id=${encodeURIComponent(personId)}`);
+    const membership = data.result.find((row) => String(row.person_list_id) === listId);
+    if (!membership) {
+      throw new Error(`Person ${personId} is not a member of that list`);
+    }
+    await this.request<void>(`/person_list_items/${encodeURIComponent(String(membership.id))}`, {
+      method: "DELETE",
+    });
+  }
 }

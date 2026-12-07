@@ -401,6 +401,62 @@ describe("LoxoClient#addCandidatesToCampaign", () => {
   });
 });
 
+describe("LoxoClient#applyCandidateToJob", () => {
+  it("POSTs name/email/phone to the job's apply endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new LoxoClient("k", "acme-staffing", fetchMock);
+    await client.applyCandidateToJob("job1", { name: "Jane Doe", email: "j@x.com", phone: "555" });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://app.loxo.co/api/acme-staffing/jobs/job1/apply");
+    expect((init as RequestInit).method).toBe("POST");
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      name: "Jane Doe",
+      email: "j@x.com",
+      phone: "555",
+    });
+  });
+});
+
+describe("LoxoClient#addPersonToList", () => {
+  it("POSTs person_id to the list's items endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new LoxoClient("k", "acme-staffing", fetchMock);
+    await client.addPersonToList("person1", "list1");
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://app.loxo.co/api/acme-staffing/person_list_items");
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({
+      person_id: "person1",
+      person_list_item: { person_list_id: "list1" },
+    });
+  });
+});
+
+describe("LoxoClient#removePersonFromList", () => {
+  it("looks up the membership id for the target list, then deletes it", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes("/person_list_items?person_id=")) {
+        return Promise.resolve(
+          jsonResponse({ result: [{ id: 555, person_list_id: 999 }, { id: 556, person_list_id: 111 }] })
+        );
+      }
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const client = new LoxoClient("k", "acme-staffing", fetchMock);
+    await client.removePersonFromList("person1", "111");
+    const deleteCall = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === "DELETE");
+    expect(deleteCall).toBeDefined();
+    expect(String(deleteCall![0])).toContain("/person_list_items/556");
+  });
+
+  it("throws a clear error when the person isn't a member of that list", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ result: [] }));
+    const client = new LoxoClient("k", "acme-staffing", fetchMock);
+    await expect(client.removePersonFromList("person1", "111")).rejects.toThrow(
+      "not a member of that list"
+    );
+  });
+});
+
 describe("LoxoClient error handling", () => {
   it("throws LoxoAuthError when the response status is 401", async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response("unauthorized", { status: 401 }));
