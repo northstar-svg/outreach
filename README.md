@@ -59,6 +59,18 @@ before team-wide rollout:
   from this account's name+email+phone apply tool rather than confirmed
   against Loxo's written API reference. If the real path differs, add-to-job
   actions will fail cleanly as per-candidate failures, not silently no-op.
+  This is Loxo's own candidate-*application* flow, not a plain pipeline-add
+  — it may only accept published jobs, may record the person as a job
+  applicant, and **may send the candidate an application-confirmation
+  email**. Smoke-test against one real, low-stakes job (and consider
+  whether your team wants candidates emailed) before relying on this for
+  bulk use. Candidates with no phone on file are sent with an empty phone
+  string (only missing *email* excludes a candidate from this action).
+- **Filtered-search candidates may be truncated past the first page**, for
+  the same reason as the "very large lists/pipelines" limitation below —
+  `searchCandidates` doesn't follow Loxo's scroll cursor either. A filtered
+  search matching more than one page's worth of candidates will only
+  rank-sort and act on the first page.
 - **Remove from list**: Loxo's `person_list_items` delete takes the
   membership row's own id, not a (person, list) pair, so this app first
   looks up the membership (one extra Loxo call per person removed) and

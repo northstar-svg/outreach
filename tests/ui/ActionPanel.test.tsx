@@ -355,6 +355,7 @@ describe("ActionPanel", () => {
         />
       );
 
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "campaign_add" } });
       fireEvent.change(screen.getByLabelText(/candidate source/i), {
         target: { value: "filtered_search" },
       });
@@ -370,6 +371,143 @@ describe("ActionPanel", () => {
         expect(url).toContain("ownerIds=owner-1");
         expect(url).toContain("excludeRejected=true");
       });
+    });
+
+    test("add-to-list targets a different list than the one candidates are sourced from", async () => {
+      const searches = [
+        { id: "search-1", name: "Source search" },
+        { id: "search-2", name: "Target list" },
+      ];
+      const candidates = [candidate({ id: "c1", personId: "p1" })];
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/api/saved-searches/search-1/")) {
+          return Promise.resolve(jsonResponse({ candidates }));
+        }
+        if (String(url).includes("/api/saved-searches/")) {
+          return Promise.resolve(jsonResponse({ candidates: [] }));
+        }
+        return Promise.resolve(jsonResponse({ total: 1, succeeded: 1, failed: 0, failures: [] }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={searches}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "add_to_list" } });
+      fireEvent.change(screen.getByLabelText(/^saved search/i), {
+        target: { value: "search-1" },
+      });
+      fireEvent.change(screen.getByLabelText(/target list/i), {
+        target: { value: "search-2" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /run/i }));
+
+      await waitFor(() => {
+        const addCall = fetchMock.mock.calls.find((c) =>
+          String(c[0]).includes("/api/actions/add-to-list")
+        );
+        expect(addCall).toBeDefined();
+        const body = JSON.parse((addCall![1] as RequestInit).body as string);
+        expect(body.listId).toBe("search-2");
+        expect(body.personIds).toEqual(["p1"]);
+      });
+    });
+
+    test("add_to_job reports candidates with no email as a separate failure reason and doesn't send an empty batch", async () => {
+      const candidates = [
+        candidate({ id: "c1", personId: "p1", email: "a@x.com" }),
+        candidate({ id: "c2", personId: "p2", email: "" }),
+      ];
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/api/saved-searches/")) {
+          return Promise.resolve(jsonResponse({ candidates }));
+        }
+        return Promise.resolve(jsonResponse({ total: 1, succeeded: 1, failed: 0, failures: [] }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "add_to_job" } });
+      fireEvent.click(screen.getByRole("button", { name: /run/i }));
+
+      await waitFor(() => {
+        const addToJobCall = fetchMock.mock.calls.find((c) =>
+          String(c[0]).includes("/api/actions/add-to-job")
+        );
+        expect(addToJobCall).toBeDefined();
+        const body = JSON.parse((addToJobCall![1] as RequestInit).body as string);
+        expect(body.candidates).toHaveLength(1);
+        expect(body.candidates[0].candidateId).toBe("c1");
+      });
+
+      // Totals must account for the skipped no-email candidate too (total 2,
+      // not 1), and it must show up as its own failure row with a clear
+      // reason rather than vanishing from the count.
+      await waitFor(() => {
+        expect(screen.getByText(/1 succeeded, 1 failed, 0 pending/)).toBeInTheDocument();
+        expect(screen.getByTestId("failure-row")).toHaveTextContent("No email on file");
+      });
+    });
+
+    test("move_stage does not offer a filtered-search candidate source (it's scoped to the current job's pipeline)", () => {
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "move_stage" } });
+
+      expect(screen.queryByLabelText(/candidate source/i)).not.toBeInTheDocument();
+    });
+
+    test("filtered-search filters start unselected (Any), not pinned to the first option", () => {
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "campaign_add" } });
+      fireEvent.change(screen.getByLabelText(/candidate source/i), {
+        target: { value: "filtered_search" },
+      });
+
+      expect(screen.getByLabelText(/owner/i)).toHaveValue("");
+      expect(screen.getByLabelText(/job status/i)).toHaveValue("");
+      expect(screen.getByLabelText(/workflow stage/i)).toHaveValue("");
     });
   });
 });

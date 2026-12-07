@@ -57,4 +57,54 @@ describe("GET /api/roles/[roleId]/options", () => {
     });
     expect(listCampaigns).toHaveBeenCalledWith();
   });
+
+  test("excludes closed/filled jobs from the add-to-job target list", async () => {
+    vi.doMock(FACTORY_PATH, () => ({
+      createLoxoClient: () => ({
+        listSavedSearches: vi.fn().mockResolvedValue([]),
+        listCampaigns: vi.fn().mockResolvedValue([]),
+        listWorkflowStages: vi.fn().mockResolvedValue([]),
+        listUsers: vi.fn().mockResolvedValue([]),
+        listJobStatuses: vi.fn().mockResolvedValue([]),
+        listOpenJobs: vi.fn().mockResolvedValue([
+          { id: "job-2", title: "Open role", status: "Active" },
+          { id: "job-3", title: "Closed role", status: "Closed" },
+        ]),
+      }),
+    }));
+    vi.resetModules();
+    const { GET } = await import("../../../src/app/api/roles/[roleId]/options/route");
+
+    const res = await GET(mockRequest(AUTH_HEADERS), {
+      params: Promise.resolve({ roleId: "job-1" }),
+    });
+
+    const body = await res.json();
+    expect(body.jobs).toEqual([{ id: "job-2", name: "Open role" }]);
+  });
+
+  test("still returns the existing options when one of the new lookups (owners/jobStatuses/jobs) fails", async () => {
+    vi.doMock(FACTORY_PATH, () => ({
+      createLoxoClient: () => ({
+        listSavedSearches: vi.fn().mockResolvedValue([{ id: "search-1", name: "All open" }]),
+        listCampaigns: vi.fn().mockResolvedValue([]),
+        listWorkflowStages: vi.fn().mockResolvedValue([]),
+        listUsers: vi.fn().mockRejectedValue(new Error("403 forbidden for non-admin key")),
+        listJobStatuses: vi.fn().mockResolvedValue([{ id: "status-1", name: "Active" }]),
+        listOpenJobs: vi.fn().mockResolvedValue([]),
+      }),
+    }));
+    vi.resetModules();
+    const { GET } = await import("../../../src/app/api/roles/[roleId]/options/route");
+
+    const res = await GET(mockRequest(AUTH_HEADERS), {
+      params: Promise.resolve({ roleId: "job-1" }),
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.savedSearches).toEqual([{ id: "search-1", name: "All open" }]);
+    expect(body.owners).toEqual([]);
+    expect(body.jobStatuses).toEqual([{ id: "status-1", name: "Active" }]);
+  });
 });

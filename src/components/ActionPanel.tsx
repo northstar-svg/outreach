@@ -104,9 +104,13 @@ export function ActionPanel({
   const [targetStageId, setTargetStageId] = useState(workflowStages[0]?.id ?? "");
   const [campaignId, setCampaignId] = useState(campaigns[0]?.id ?? "");
   const [targetJobId, setTargetJobId] = useState(jobs[0]?.id ?? "");
-  const [ownerId, setOwnerId] = useState(owners[0]?.id ?? "");
-  const [jobStatusId, setJobStatusId] = useState(jobStatuses[0]?.id ?? "");
-  const [filterStageId, setFilterStageId] = useState(workflowStages[0]?.id ?? "");
+  const [targetListId, setTargetListId] = useState(savedSearches[0]?.id ?? "");
+  // These three start unselected ("Any") rather than pinned to the first
+  // option — switching to "Filtered search" must not silently apply a
+  // filter the user never chose.
+  const [ownerId, setOwnerId] = useState("");
+  const [jobStatusId, setJobStatusId] = useState("");
+  const [filterStageId, setFilterStageId] = useState("");
   const [excludeRejected, setExcludeRejected] = useState(false);
   const [auditField, setAuditField] = useState<"email" | "phone">("email");
   const [batchSize, setBatchSize] = useState(defaultBatchSizeFor("move_stage"));
@@ -123,6 +127,15 @@ export function ActionPanel({
     setBatchResult(null);
     setAuditResult(null);
     setRunError(null);
+    // move_stage writes directly into this job's own pipeline
+    // (/jobs/{jobId}/candidates/{candidateId}); Loxo's structured candidate
+    // search has no job filter, so a filtered-search source could silently
+    // hand it candidate ids that belong to a different job's pipeline. Force
+    // the safe source back on whenever a filtered-search selection would be
+    // unsafe to carry over from a previous action.
+    if (next === "move_stage" || next === "data_gap_audit") {
+      setCandidateSource("saved_search");
+    }
   }
 
   function filteredSearchQuery(): string {
@@ -203,7 +216,7 @@ export function ActionPanel({
         : actionType === "add_to_job"
           ? Boolean(candidateSourceReady && targetJobId)
           : actionType === "add_to_list" || actionType === "remove_from_list"
-            ? Boolean(candidateSourceReady && savedSearchId)
+            ? Boolean(candidateSourceReady && targetListId)
             : Boolean(candidateSourceReady);
 
   const canSubmit = batchValidation.valid && requiredFieldsFilled && !running;
@@ -226,6 +239,102 @@ export function ActionPanel({
     setAuditResult(result.data);
   }
 
+  // Shared batch loop for the four id-keyed actions (move_stage,
+  // campaign_add, add_to_list, remove_from_list). add_to_job needs full
+  // candidate records (name/email/phone), not just ids, so it has its own
+  // function below instead of being forced through this shape.
+  async function runIdBatchAction(ids: string[], buildBody: (idBatch: string[]) => unknown) {
+    const batches = chunkArray(ids, batchSize);
+    let succeeded = 0;
+    let failed = 0;
+    const failures: Failure[] = [];
+    setBatchResult({ total: ids.length, succeeded: 0, failed: 0, failures: [] });
+
+    for (const idBatch of batches) {
+      const res = await apiFetch(ACTION_ROUTES[actionType], {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildBody(idBatch)),
+      });
+
+      if (res.status === 401) {
+        setKeyRejected(true);
+        return;
+      }
+
+      const result = await parseJsonResponse<BatchResult>(res);
+      if (!result.ok) {
+        failed += idBatch.length;
+        for (const id of idBatch) {
+          failures.push({ candidateId: id, error: result.error });
+        }
+      } else {
+        succeeded += result.data.succeeded;
+        failed += result.data.failed;
+        failures.push(...result.data.failures);
+      }
+
+      // Update after every batch, not just once at the end, so the
+      // progress bar reflects real progress while bulk actions are still
+      // in flight (final-review Important #9).
+      setBatchResult({ total: ids.length, succeeded, failed, failures: [...failures] });
+    }
+  }
+
+  // Candidates with no email can't be applied to a job at all (Loxo's apply
+  // endpoint requires one) — they're reported up front as their own failure
+  // reason so the total always adds up, rather than silently vanishing from
+  // the count or being sent as an empty batch (Review Focus #2).
+  async function runAddToJobBatch(rankedCandidates: LoxoCandidate[]) {
+    const total = rankedCandidates.length;
+    const withEmail = rankedCandidates.filter((c) => c.email.trim());
+    const withoutEmail = rankedCandidates.filter((c) => !c.email.trim());
+
+    let succeeded = 0;
+    let failed = withoutEmail.length;
+    const failures: Failure[] = withoutEmail.map((c) => ({
+      candidateId: c.id,
+      error: "No email on file",
+    }));
+    setBatchResult({ total, succeeded, failed, failures: [...failures] });
+
+    const batches = chunkArray(withEmail, batchSize);
+    for (const batch of batches) {
+      const res = await apiFetch(ACTION_ROUTES.add_to_job, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetJobId,
+          candidates: batch.map((c) => ({
+            candidateId: c.id,
+            name: c.name,
+            email: c.email,
+            phone: c.phone,
+          })),
+        }),
+      });
+
+      if (res.status === 401) {
+        setKeyRejected(true);
+        return;
+      }
+
+      const result = await parseJsonResponse<BatchResult>(res);
+      if (!result.ok) {
+        failed += batch.length;
+        for (const c of batch) {
+          failures.push({ candidateId: c.id, error: result.error });
+        }
+      } else {
+        succeeded += result.data.succeeded;
+        failed += result.data.failed;
+        failures.push(...result.data.failures);
+      }
+
+      setBatchResult({ total, succeeded, failed, failures: [...failures] });
+    }
+  }
+
   async function runBatchAction() {
     const listResult = await fetchCandidates();
     if (!listResult.ok) {
@@ -243,72 +352,21 @@ export function ActionPanel({
     // list (Global Constraints).
     const rankedCandidates = sortByRank(listResult.candidates);
 
-    const idsForBatching =
-      actionType === "move_stage" ? rankedCandidates.map((c) => c.id) : rankedCandidates.map((c) => c.personId);
-    const candidateBatches =
-      actionType === "add_to_job" ? chunkArray(rankedCandidates, batchSize) : null;
-    const batches = candidateBatches ? null : chunkArray(idsForBatching, batchSize);
-
-    let succeeded = 0;
-    let failed = 0;
-    const failures: Failure[] = [];
-    setBatchResult({ total: idsForBatching.length, succeeded: 0, failed: 0, failures: [] });
-
-    const batchCount = candidateBatches ? candidateBatches.length : (batches as string[][]).length;
-
-    for (let i = 0; i < batchCount; i++) {
-      const idBatch = batches ? batches[i] : undefined;
-      const candidateBatch = candidateBatches ? candidateBatches[i] : undefined;
-
-      const body =
-        actionType === "move_stage"
-          ? { jobId, candidateIds: idBatch, targetStageId }
-          : actionType === "campaign_add"
-            ? { campaignId, personIds: idBatch }
-            : actionType === "add_to_job"
-              ? {
-                  targetJobId,
-                  candidates: (candidateBatch ?? [])
-                    .filter((c) => c.email.trim())
-                    .map((c) => ({
-                      candidateId: c.id,
-                      name: c.name,
-                      email: c.email,
-                      phone: c.phone,
-                    })),
-                }
-              : { listId: savedSearchId, personIds: idBatch };
-
-      const res = await apiFetch(ACTION_ROUTES[actionType], {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      if (res.status === 401) {
-        setKeyRejected(true);
-        return;
-      }
-
-      const batchTotal = idBatch ? idBatch.length : (candidateBatch ?? []).length;
-      const result = await parseJsonResponse<BatchResult>(res);
-      if (!result.ok) {
-        failed += batchTotal;
-        const ids = idBatch ?? (candidateBatch ?? []).map((c) => c.id);
-        for (const id of ids) {
-          failures.push({ candidateId: id, error: result.error });
-        }
-      } else {
-        succeeded += result.data.succeeded;
-        failed += result.data.failed;
-        failures.push(...result.data.failures);
-      }
-
-      // Update after every batch, not just once at the end, so the
-      // progress bar reflects real progress while bulk actions are still
-      // in flight (final-review Important #9).
-      setBatchResult({ total: idsForBatching.length, succeeded, failed, failures: [...failures] });
+    if (actionType === "add_to_job") {
+      await runAddToJobBatch(rankedCandidates);
+      return;
     }
+
+    const ids =
+      actionType === "move_stage" ? rankedCandidates.map((c) => c.id) : rankedCandidates.map((c) => c.personId);
+    const buildBody = (idBatch: string[]) =>
+      actionType === "move_stage"
+        ? { jobId, candidateIds: idBatch, targetStageId }
+        : actionType === "campaign_add"
+          ? { campaignId, personIds: idBatch }
+          : { listId: targetListId, personIds: idBatch }; // add_to_list / remove_from_list
+
+    await runIdBatchAction(ids, buildBody);
   }
 
   async function handleSubmit() {
@@ -331,11 +389,14 @@ export function ActionPanel({
     }
   }
 
-  const showListPicker =
-    actionType !== "add_to_job" &&
-    (candidateSource === "saved_search" ||
-      actionType === "add_to_list" ||
-      actionType === "remove_from_list");
+  // move_stage writes directly into this job's pipeline and Loxo's
+  // structured search has no job filter, so filtered-search is not a safe
+  // candidate source for it (Important #3) — the toggle isn't offered, and
+  // handleActionTypeChange already forces the source back to saved_search
+  // when this action is selected.
+  const candidateSourceSelectable = actionType !== "move_stage" && actionType !== "data_gap_audit";
+  const showSourcePicker = candidateSource === "saved_search";
+  const showTargetListPicker = actionType === "add_to_list" || actionType === "remove_from_list";
 
   return (
     <div>
@@ -353,7 +414,7 @@ export function ActionPanel({
         <option value="data_gap_audit">Data-gap audit</option>
       </select>
 
-      {actionType !== "data_gap_audit" && actionType !== "add_to_list" && actionType !== "remove_from_list" && (
+      {candidateSourceSelectable && (
         <>
           <label htmlFor="candidate-source">Candidate source</label>
           <select
@@ -367,13 +428,26 @@ export function ActionPanel({
         </>
       )}
 
-      {showListPicker && (
+      {showTargetListPicker && (
         <>
-          <label htmlFor="saved-search">
-            {actionType === "add_to_list" || actionType === "remove_from_list"
-              ? "List"
-              : "Saved search"}
-          </label>
+          <label htmlFor="target-list">Target list</label>
+          <select
+            id="target-list"
+            value={targetListId}
+            onChange={(e) => setTargetListId(e.target.value)}
+          >
+            {savedSearches.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+
+      {showSourcePicker && (
+        <>
+          <label htmlFor="saved-search">Saved search</label>
           <select
             id="saved-search"
             value={savedSearchId}
@@ -388,11 +462,8 @@ export function ActionPanel({
         </>
       )}
 
-      {candidateSource === "filtered_search" &&
-        actionType !== "data_gap_audit" &&
-        actionType !== "add_to_list" &&
-        actionType !== "remove_from_list" && (
-          <>
+      {candidateSource === "filtered_search" && candidateSourceSelectable && (
+        <>
             <label htmlFor="filter-owner">Owner</label>
             <select id="filter-owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
               <option value="">Any owner</option>

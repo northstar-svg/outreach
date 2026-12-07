@@ -316,6 +316,17 @@ export class LoxoClient {
   // exposes the same operation at POST /jobs/{id}/apply. Cost if wrong: the
   // call 404s/400s cleanly (caught as a per-candidate failure), not a
   // silent no-op or data corruption.
+  //
+  // Ruling (final review, Important #8): "apply to job" is Loxo's own
+  // candidate-application flow, not a plain pipeline-add — it may only
+  // work on published jobs, may record the person as a job applicant
+  // (distinct from other pipeline-add paths), and may send the candidate
+  // an application-confirmation email. None of that is implemented or
+  // suppressed here; it's the real behavior of the endpoint this app
+  // calls. See README's smoke-test note before relying on this for
+  // production use. Out of scope to change here: the design doc only
+  // specifies excluding candidates with no email, not candidates with no
+  // phone (sent as "" below) or changing which Loxo flow this uses.
   async applyCandidateToJob(
     jobId: string,
     candidate: { name: string; email: string; phone: string },
@@ -368,6 +379,15 @@ export class LoxoClient {
   // Absent filters are omitted entirely (never sent as an empty array) so
   // "no owner filter chosen" doesn't accidentally become "match zero
   // owners".
+  //
+  // Ruling (final review, Important #4): like getJobCandidates above,
+  // candidates_index is scroll-paginated and this call does not follow the
+  // scroll_id cursor — a filtered search matching more than one page will
+  // silently return only its first page, so rank-ordering runs on a
+  // partial set. Deferred for the same reason as getJobCandidates: full
+  // scroll-cursor support for every list endpoint is a larger change than
+  // this plan covers. Flagged here, in getJobCandidates, and in the README
+  // rather than fixed silently.
   async searchCandidates(filters: {
     ownerIds?: string[];
     jobStatusIds?: string[];
