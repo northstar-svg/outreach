@@ -14,6 +14,9 @@ interface RoleOptions {
   savedSearches: NamedOption[];
   campaigns: NamedOption[];
   workflowStages: NamedOption[];
+  owners: NamedOption[];
+  jobStatuses: NamedOption[];
+  jobs: NamedOption[];
 }
 
 function RoleActionPanel({ roleId }: { roleId: string }) {
@@ -49,6 +52,9 @@ function RoleActionPanel({ roleId }: { roleId: string }) {
       savedSearches={options.savedSearches}
       campaigns={options.campaigns}
       workflowStages={options.workflowStages}
+      owners={options.owners}
+      jobStatuses={options.jobStatuses}
+      jobs={options.jobs}
     />
   );
 }

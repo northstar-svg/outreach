@@ -12,6 +12,32 @@ afterEach(() => {
 const SAVED_SEARCHES = [{ id: "search-1", name: "All open candidates" }];
 const CAMPAIGNS = [{ id: "camp-1", name: "Outreach" }];
 const WORKFLOW_STAGES = [{ id: "stage-1", name: "Shortlisted" }];
+const OWNERS = [{ id: "owner-1", name: "Alex" }];
+const JOB_STATUSES = [{ id: "status-1", name: "Active" }];
+const JOBS = [{ id: "job-2", name: "Other role" }];
+
+function candidate(overrides: Partial<{
+  id: string;
+  personId: string;
+  name: string;
+  email: string;
+  phone: string;
+  currentStageId: string;
+  ranking: string;
+  listIds: string[];
+}> = {}) {
+  return {
+    id: "cand-1",
+    personId: "person-1",
+    name: "Jane Doe",
+    email: "jane@x.com",
+    phone: "555",
+    currentStageId: "",
+    ranking: "",
+    listIds: [],
+    ...overrides,
+  };
+}
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -185,6 +211,164 @@ describe("ActionPanel", () => {
 
       await waitFor(() => {
         expect(screen.getByTestId("failure-row")).toBeInTheDocument();
+      });
+    });
+
+    test("shows the email-missing warning and count when add_to_job is selected", async () => {
+      const candidates = [
+        candidate({ id: "c1", personId: "p1", email: "a@x.com" }),
+        candidate({ id: "c2", personId: "p2", email: "" }),
+        candidate({ id: "c3", personId: "p3", email: "c@x.com" }),
+      ];
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/api/saved-searches/")) {
+          return Promise.resolve(jsonResponse({ candidates }));
+        }
+        return Promise.resolve(jsonResponse({ total: 0, succeeded: 0, failed: 0, failures: [] }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "add_to_job" } });
+
+      await waitFor(() => {
+        expect(screen.getByText(/1 of 3.*no email|without an email/i)).toBeInTheDocument();
+      });
+    });
+
+    test("sorts candidates by rank tier before applying the batch-size cut", async () => {
+      const candidates = [
+        candidate({ id: "c1", personId: "p1", ranking: "C" }),
+        candidate({ id: "c2", personId: "p2", ranking: "A+" }),
+        candidate({ id: "c3", personId: "p3", ranking: "B" }),
+      ];
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/api/saved-searches/")) {
+          return Promise.resolve(jsonResponse({ candidates }));
+        }
+        return Promise.resolve(jsonResponse({ total: 1, succeeded: 1, failed: 0, failures: [] }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "move_stage" } });
+      fireEvent.change(screen.getByLabelText(/batch size/i), { target: { value: "1" } });
+      fireEvent.click(screen.getByRole("button", { name: /run/i }));
+
+      await waitFor(() => {
+        const moveCalls = fetchMock.mock.calls.filter((c) =>
+          String(c[0]).includes("/api/actions/move-stage")
+        );
+        expect(moveCalls.length).toBeGreaterThan(0);
+      });
+
+      const firstMoveCall = fetchMock.mock.calls.find((c) =>
+        String(c[0]).includes("/api/actions/move-stage")
+      )!;
+      const body = JSON.parse((firstMoveCall[1] as RequestInit).body as string);
+      expect(body.candidateIds).toEqual(["c2"]); // A+ ranked candidate goes first
+    });
+
+    test("add-to-list and remove-from-list are selectable action types and post to the right routes", async () => {
+      const candidates = [candidate({ id: "c1", personId: "p1" })];
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/api/saved-searches/")) {
+          return Promise.resolve(jsonResponse({ candidates }));
+        }
+        return Promise.resolve(jsonResponse({ total: 1, succeeded: 1, failed: 0, failures: [] }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "add_to_list" } });
+      fireEvent.click(screen.getByRole("button", { name: /run/i }));
+
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some((c) => String(c[0]).includes("/api/actions/add-to-list"))
+        ).toBe(true);
+      });
+
+      fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "remove_from_list" } });
+      fireEvent.click(screen.getByRole("button", { name: /run/i }));
+
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some((c) =>
+            String(c[0]).includes("/api/actions/remove-from-list")
+          )
+        ).toBe(true);
+      });
+    });
+
+    test("switching the candidate source to filtered search calls /api/candidates/search with the chosen filters", async () => {
+      const fetchMock = vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/api/candidates/search")) {
+          return Promise.resolve(jsonResponse({ candidates: [] }));
+        }
+        return Promise.resolve(jsonResponse({ candidates: [] }));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      render(
+        <ActionPanel
+          jobId="job-1"
+          savedSearches={SAVED_SEARCHES}
+          campaigns={CAMPAIGNS}
+          workflowStages={WORKFLOW_STAGES}
+          owners={OWNERS}
+          jobStatuses={JOB_STATUSES}
+          jobs={JOBS}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/candidate source/i), {
+        target: { value: "filtered_search" },
+      });
+      fireEvent.change(screen.getByLabelText(/owner/i), { target: { value: "owner-1" } });
+      fireEvent.click(screen.getByLabelText(/exclude rejected/i));
+
+      await waitFor(() => {
+        const searchCalls = fetchMock.mock.calls.filter((c) =>
+          String(c[0]).includes("/api/candidates/search")
+        );
+        expect(searchCalls.length).toBeGreaterThan(0);
+        const url = String(searchCalls[searchCalls.length - 1][0]);
+        expect(url).toContain("ownerIds=owner-1");
+        expect(url).toContain("excludeRejected=true");
       });
     });
   });
