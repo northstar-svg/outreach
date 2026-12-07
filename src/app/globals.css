@@ -80,12 +80,14 @@ input,
 select {
   display: block;
   font-size: 14px;
+  min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--color-border);
   border-radius: 6px;
   background: var(--color-surface);
   color: var(--color-text);
   min-width: 180px;
+  box-sizing: border-box;
 }
 
 input:focus,
@@ -97,7 +99,10 @@ select:focus {
 button {
   font-size: 14px;
   font-weight: 500;
-  padding: 9px 18px;
+  /* 44px min touch target (WCAG 2.5.5): 15px line-height-adjusted text +
+     vertical padding clears 44px rather than the 39px a tighter pad gives. */
+  min-height: 44px;
+  padding: 11px 18px;
   border: none;
   border-radius: 6px;
   background: var(--color-primary);
@@ -113,6 +118,12 @@ button:disabled {
   background: var(--color-border);
   color: var(--color-muted);
   cursor: not-allowed;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 table {
@@ -184,4 +195,48 @@ ul {
 
 li {
   margin-bottom: 4px;
+}
+
+.batch-progress {
+  margin: 12px 0;
+}
+
+.batch-progress-percent {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.batch-progress-track {
+  display: flex;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-border);
+  margin: 6px 0;
+}
+
+.batch-progress-segment {
+  height: 100%;
+}
+
+/* Soft/muted tones, not full-saturation — matches the reply-rate badges and
+   stays legible as a thin bar; the text legend below is what actually
+   carries succeeded/failed/pending, color only reinforces it. */
+.batch-progress-segment-succeeded {
+  background: var(--color-green);
+}
+
+.batch-progress-segment-failed {
+  background: var(--color-red);
+}
+
+.batch-progress-segment-pending {
+  background: #c7cad1;
+}
+
+.batch-progress-legend {
+  font-size: 13px;
+  color: var(--color-muted);
+  margin: 0;
 }

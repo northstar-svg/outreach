@@ -21,4 +21,15 @@ describe("BatchProgressBar", () => {
     expect(failedSegment.style.width).toBe("20%");
     expect(pending.style.width).toBe("30%");
   });
+
+  // Accessibility: a color-only legend (three colored bars with no text)
+  // fails WCAG 1.4.1 and is unreadable for color-blind users or in
+  // greyscale. Each segment needs a text count alongside its color.
+  test("labels each segment with its count in text, not color alone", () => {
+    render(<BatchProgressBar total={10} completed={7} failed={2} />);
+
+    expect(screen.getByText(/5 succeeded/)).toBeInTheDocument();
+    expect(screen.getByText(/2 failed/)).toBeInTheDocument();
+    expect(screen.getByText(/3 pending/)).toBeInTheDocument();
+  });
 });
