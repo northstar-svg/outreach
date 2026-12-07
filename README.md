@@ -55,6 +55,20 @@ before team-wide rollout:
   send. This can read slightly high (e.g. if someone replied to a call
   rather than the campaign email) but is a display metric, not something
   that moves data.
+- **Add to job**: calls a direct `POST /jobs/{id}/apply` endpoint, inferred
+  from this account's name+email+phone apply tool rather than confirmed
+  against Loxo's written API reference. If the real path differs, add-to-job
+  actions will fail cleanly as per-candidate failures, not silently no-op.
+- **Remove from list**: Loxo's `person_list_items` delete takes the
+  membership row's own id, not a (person, list) pair, so this app first
+  looks up the membership (one extra Loxo call per person removed) and
+  deletes that. The lookup-then-delete shape is unconfirmed against Loxo's
+  reference; smoke-test one real removal before team-wide rollout.
+- **Rank-tier sort** assumes this account's "Ranking" field
+  (`custom_text_1`) holds exactly `A+`/`A`/`B`/`C`/`D` (confirmed live on
+  this account). A differently-configured agency would need
+  `src/lib/ranking.ts`'s tier map adjusted; any other value sinks to the
+  bottom of the sort rather than erroring.
 
 ## Local setup
 
@@ -110,11 +124,20 @@ Future deploys happen automatically on every push to `main`.
 - Shows all open Loxo roles with reply rate and pipeline stage counts,
   fetched live on each page load (no caching, so numbers are always
   current).
-- Lets you pick one of Loxo's own saved searches/segments and: move
-  everyone in it to a different pipeline stage, add everyone in it to a
-  campaign (in guardrailed batches of 20-100, to respect cold-email
-  sending-domain limits), or audit it for candidates missing an email or
-  phone number.
+- Lets you pick one of Loxo's own saved searches/segments (or a
+  structured filter on owner/job-status/workflow-stage/exclude-rejected)
+  and: move everyone in it to a different pipeline stage, add everyone in
+  it to a campaign (in guardrailed batches of 20-100, to respect
+  cold-email sending-domain limits), add everyone in it to another job's
+  pipeline, add everyone in it to a list, remove everyone in it from a
+  list, or audit it for candidates missing an email or phone number.
+- "Add to list" never removes a candidate from any list they're already
+  on — "remove from list" is always a separate, explicit action.
+- Batch actions process candidates in rank-tier order (this account's
+  "Ranking" field: A+ highest priority, then A/B/C/D, blank or
+  unrecognized values last) before any batch-size cut, so the
+  highest-priority candidates are the ones acted on first when a batch is
+  smaller than the full list.
 - Shows a progress bar and a clear list of any individual failures for
   every bulk action — nothing fails silently.
 
