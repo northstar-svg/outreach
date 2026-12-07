@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 const FACTORY_PATH = "../../../src/lib/loxo/factory";
 
@@ -16,9 +16,14 @@ const AUTH_HEADERS = {
 };
 
 describe("POST /api/actions/move-stage", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
   afterEach(() => {
     vi.resetModules();
     vi.doUnmock(FACTORY_PATH);
+    vi.restoreAllMocks();
   });
 
   test("returns 400 when no credentials are present", async () => {
@@ -72,5 +77,34 @@ describe("POST /api/actions/move-stage", () => {
     ]);
     expect(moveCandidateStage).toHaveBeenCalledTimes(3);
     expect(moveCandidateStage).toHaveBeenCalledWith("job-1", "cand-1", "stage-2");
+  });
+
+  test("never leaks Loxo's raw response body through a per-candidate failure message", async () => {
+    // Reset the module registry first, then re-import LoxoApiError from
+    // that same fresh registry, so the route's `error instanceof
+    // LoxoApiError` check (via describeLoxoError) matches this instance —
+    // client.ts is never mocked, only the factory is, so this stays the
+    // same module instance route.ts will import too.
+    vi.resetModules();
+    const { LoxoApiError } = await import("../../../src/lib/loxo/client");
+    vi.doMock(FACTORY_PATH, () => ({
+      createLoxoClient: () => ({
+        moveCandidateStage: vi
+          .fn()
+          .mockRejectedValue(new LoxoApiError(500, "<html>internal stack trace detail</html>")),
+      }),
+    }));
+    const { POST } = await import("../../../src/app/api/actions/move-stage/route");
+
+    const res = await POST(
+      mockRequest(
+        { jobId: "job-1", candidateIds: ["cand-1"], targetStageId: "stage-2" },
+        AUTH_HEADERS
+      )
+    );
+
+    const body = await res.json();
+    expect(body.failures[0].error).not.toContain("internal stack trace detail");
+    expect(body.failures[0].error).toContain("500");
   });
 });

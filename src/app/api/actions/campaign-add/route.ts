@@ -1,4 +1,8 @@
-import { withLoxoClient, RouteValidationError } from "../../../../lib/server/withLoxoClient";
+import {
+  withLoxoClient,
+  RouteValidationError,
+  describeLoxoError,
+} from "../../../../lib/server/withLoxoClient";
 import { validateCampaignBatchSize } from "../../../../lib/batching";
 
 interface CampaignAddRequestBody {
@@ -25,17 +29,40 @@ export async function POST(request: Request) {
       throw new RouteValidationError(400, validation.message ?? "Invalid batch size");
     }
 
+    // Idempotence: a double-click, a retried request, or two teammates
+    // running the same action around the same time must not enroll the
+    // same person twice — on a real campaign that means the candidate
+    // gets the cold-email sequence sent to them a second time. Checking
+    // existing recipients first makes re-running this action with
+    // (partly) the same batch safe.
+    const alreadyEnrolled = new Set(await client.getCampaignRecipientPersonIds(campaignId));
+    const toAdd = personIds.filter((id) => !alreadyEnrolled.has(id));
+    const skippedCount = personIds.length - toAdd.length;
+
     const failures: Array<{ candidateId: string; error: string }> = [];
-    let succeeded = 0;
-    try {
-      await client.addCandidatesToCampaign(campaignId, personIds);
-      succeeded = personIds.length;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      for (const personId of personIds) {
-        failures.push({ candidateId: personId, error: message });
+    let succeeded = skippedCount;
+    if (toAdd.length > 0) {
+      try {
+        await client.addCandidatesToCampaign(campaignId, toAdd);
+        succeeded += toAdd.length;
+      } catch (error) {
+        const message = describeLoxoError(error);
+        for (const personId of toAdd) {
+          failures.push({ candidateId: personId, error: message });
+        }
       }
     }
+
+    // No DB — this console line, captured by Vercel's Runtime Logs, is the
+    // only server-side record a bulk action ever ran (the HTTP response is
+    // the only other record, and it's lost if the tab closes unread).
+    console.log("campaign_add_batch", {
+      campaignId,
+      total: personIds.length,
+      skipped: skippedCount,
+      succeeded,
+      failed: failures.length,
+    });
 
     return {
       total: personIds.length,

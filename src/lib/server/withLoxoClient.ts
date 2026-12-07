@@ -15,6 +15,26 @@ export class RouteValidationError extends Error {
 }
 
 /**
+ * Maps any error from a Loxo call to a safe, user-facing message — never
+ * the raw `.message`/`.body` of a LoxoApiError/LoxoAuthError, which embeds
+ * Loxo's own upstream response body verbatim. withLoxoClient's top-level
+ * catch already does this for the response as a whole; routes that catch
+ * per-item/per-batch failures inside their own loop (move-stage,
+ * campaign-add) and put the message into a `failures[]` array returned to
+ * the browser must use this too, or they re-leak the same raw body through
+ * a different field (security-review finding).
+ */
+export function describeLoxoError(error: unknown): string {
+  if (error instanceof LoxoAuthError) {
+    return "Your Loxo key was rejected.";
+  }
+  if (error instanceof LoxoApiError) {
+    return `Loxo request failed (status ${error.status}).`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
  * Every action/roles route needs the same three things: read the caller's
  * Loxo credentials from headers (400 if missing), build a client, run the
  * route's own logic, and map LoxoAuthError/LoxoApiError/RouteValidationError
@@ -50,11 +70,19 @@ export async function withLoxoClient(
       );
     }
     if (error instanceof LoxoApiError) {
+      // No DB, no log aggregator — Vercel's Runtime Logs capture console
+      // output, which is the only audit trail this app has for "a Loxo
+      // call failed server-side" (as opposed to a validation error, which
+      // is the caller's problem, not worth logging here).
+      console.error("loxo_api_error", { status: error.status, message: error.message });
       return Response.json(
         { error: `Loxo request failed (status ${error.status}). Please try again.` },
         { status: 502 }
       );
     }
+    console.error("unexpected_route_error", {
+      message: error instanceof Error ? error.message : String(error),
+    });
     throw error;
   }
 }

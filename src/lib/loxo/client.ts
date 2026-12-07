@@ -238,12 +238,23 @@ export class LoxoClient {
   // Confirmed: this account's activity-type list includes a "Responded"
   // type (key "responded"). Its numeric id is assigned per-agency, so it's
   // looked up by key rather than hardcoded.
-  private async getRespondedActivityTypeId(): Promise<string | null> {
-    const data = await this.request<{ result: Array<{ id: number | string; key: string }> }>(
-      "/activity_types",
-    );
-    const match = data.result.find((a) => a.key === "responded");
-    return match ? String(match.id) : null;
+  // Cached on the instance: this value never changes within one request's
+  // lifetime (a LoxoClient is built fresh per HTTP request — see
+  // factory.ts), but /api/roles calls getRespondedPersonIds once per open
+  // job, and without this cache that re-fetched the identical,
+  // never-changing activity-type list once per job for no reason.
+  private respondedActivityTypeIdPromise: Promise<string | null> | null = null;
+
+  private getRespondedActivityTypeId(): Promise<string | null> {
+    if (this.respondedActivityTypeIdPromise === null) {
+      this.respondedActivityTypeIdPromise = this.request<{
+        result: Array<{ id: number | string; key: string }>;
+      }>("/activity_types").then((data) => {
+        const match = data.result.find((a) => a.key === "responded");
+        return match ? String(match.id) : null;
+      });
+    }
+    return this.respondedActivityTypeIdPromise;
   }
 
   // Ruling: "replied" is approximated as "has at least one logged
@@ -258,11 +269,18 @@ export class LoxoClient {
   // param shape (inferred from this account's person_events_index tool,
   // not from Loxo's written API reference).
   async getRespondedPersonIds(personIds: string[]): Promise<Set<string>> {
-    if (personIds.length === 0) return new Set();
+    // Every person_id is interpolated directly into a Lucene query string
+    // below (then URL-encoded as a whole) — encodeURIComponent protects
+    // the URL, not the Lucene syntax inside it. A malformed or malicious
+    // id (stray parens, "OR", etc.) could otherwise widen or corrupt the
+    // query. Loxo's own ids are always numeric, so anything else is
+    // dropped rather than guessed at.
+    const numericPersonIds = personIds.filter((id) => /^\d+$/.test(id));
+    if (numericPersonIds.length === 0) return new Set();
     const activityTypeId = await this.getRespondedActivityTypeId();
     if (activityTypeId === null) return new Set();
 
-    const query = `person_id:(${personIds.join(" OR ")}) AND activity_type_id:${activityTypeId}`;
+    const query = `person_id:(${numericPersonIds.join(" OR ")}) AND activity_type_id:${activityTypeId}`;
     const data = await this.request<{ result: Array<{ person_id: number | string }> }>(
       `/person_events?query=${encodeURIComponent(query)}`,
     );

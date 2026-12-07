@@ -293,6 +293,68 @@ describe("LoxoClient#getRespondedPersonIds", () => {
     expect(result).toEqual(new Set());
     expect(fetchMock).toHaveBeenCalledTimes(1); // only the activity_types lookup
   });
+
+  it("looks up the 'responded' activity type only once across repeated calls on the same client", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes("/activity_types")) {
+        return Promise.resolve(
+          jsonResponse({ result: [{ id: 2019852, key: "responded" }] }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ result: [] }));
+    });
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    await client.getRespondedPersonIds(["111"]);
+    await client.getRespondedPersonIds(["222"]);
+
+    const activityTypeCalls = fetchMock.mock.calls.filter((c) =>
+      String(c[0]).includes("/activity_types"),
+    );
+    expect(activityTypeCalls).toHaveLength(1);
+  });
+
+  it("drops a non-numeric person id instead of interpolating it into the Lucene query", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes("/activity_types")) {
+        return Promise.resolve(
+          jsonResponse({ result: [{ id: 2019852, key: "responded" }] }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ result: [] }));
+    });
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    await client.getRespondedPersonIds(["111", "222) OR (1:1"]);
+
+    const personEventsCall = fetchMock.mock.calls.find((c) =>
+      String(c[0]).includes("/person_events"),
+    );
+    expect(personEventsCall).toBeDefined();
+    const queryParam = new URL(String(personEventsCall![0])).searchParams.get("query");
+    expect(queryParam).toContain("person_id:(111)");
+    expect(queryParam).not.toContain("222) OR (1:1");
+  });
+
+  it("returns an empty set without a request when every person id is non-numeric", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (String(url).includes("/activity_types")) {
+        return Promise.resolve(
+          jsonResponse({ result: [{ id: 2019852, key: "responded" }] }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ result: [] }));
+    });
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.getRespondedPersonIds(["not-a-number"]);
+
+    expect(result).toEqual(new Set());
+    const personEventsCall = fetchMock.mock.calls.find((c) =>
+      String(c[0]).includes("/person_events"),
+    );
+    expect(personEventsCall).toBeUndefined();
+  });
 });
 
 describe("LoxoClient#addCandidatesToCampaign", () => {

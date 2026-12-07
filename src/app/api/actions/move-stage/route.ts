@@ -1,4 +1,8 @@
-import { withLoxoClient, RouteValidationError } from "../../../../lib/server/withLoxoClient";
+import {
+  withLoxoClient,
+  RouteValidationError,
+  describeLoxoError,
+} from "../../../../lib/server/withLoxoClient";
 
 interface MoveStageRequestBody {
   jobId?: string;
@@ -37,12 +41,20 @@ export async function POST(request: Request) {
         await client.moveCandidateStage(jobId, candidateId, targetStageId);
         succeeded += 1;
       } catch (error) {
-        failures.push({
-          candidateId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        failures.push({ candidateId, error: describeLoxoError(error) });
       }
     }
+
+    // No DB — this console line, captured by Vercel's Runtime Logs, is the
+    // only server-side record a bulk action ever ran (the HTTP response is
+    // the only other record, and it's lost if the tab closes unread).
+    console.log("move_stage_batch", {
+      jobId,
+      targetStageId,
+      total: candidateIds.length,
+      succeeded,
+      failed: failures.length,
+    });
 
     return {
       total: candidateIds.length,
