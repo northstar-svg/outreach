@@ -54,6 +54,13 @@ interface RawLoxoPerson {
   name: string;
   emails?: Array<{ value: string }>;
   phones?: Array<{ value: string }>;
+  // This account's custom "Ranking" dynamic field — flat top-level key on
+  // the person object (confirmed live: dynamic_fields_index resolves it to
+  // custom_text_1), not nested under a dynamic-fields sub-object.
+  custom_text_1?: string | null;
+  // Person-list membership ids — also a flat top-level key (confirmed
+  // live), not nested.
+  list_ids?: Array<number | string>;
 }
 
 interface RawLoxoCandidate {
@@ -88,6 +95,8 @@ function parseCandidate(raw: RawLoxoCandidate): LoxoCandidate {
   const phone = person?.phones?.[0]?.value ?? raw.phone ?? "";
   const currentStageId =
     raw.workflow_stage_id !== undefined ? String(raw.workflow_stage_id) : "";
+  const ranking = person?.custom_text_1 ?? "";
+  const listIds = (person?.list_ids ?? []).map(String);
 
   return {
     id: String(raw.id),
@@ -96,6 +105,8 @@ function parseCandidate(raw: RawLoxoCandidate): LoxoCandidate {
     email,
     phone,
     currentStageId,
+    ranking,
+    listIds,
   };
 }
 

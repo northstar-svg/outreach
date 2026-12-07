@@ -80,6 +80,8 @@ describe("LoxoClient#getJobCandidates", () => {
         email: "ada@example.com",
         phone: "",
         currentStageId: "270732",
+        ranking: "",
+        listIds: [],
       },
     ]);
   });
@@ -94,6 +96,27 @@ describe("LoxoClient#getJobCandidates", () => {
     expect(String(url)).toBe(
       "https://app.loxo.co/api/acme-staffing/jobs/job%2F42/candidates",
     );
+  });
+
+  it("parses a candidate's ranking and list memberships from the raw person record", () => {
+    const raw = {
+      candidates: [
+        {
+          id: 1,
+          person: { id: 10, name: "A", custom_text_1: "B", list_ids: [728668, 900] },
+        },
+        { id: 2, person: { id: 11, name: "C" } }, // no ranking, no lists
+      ],
+    };
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(raw));
+    const client = new LoxoClient("k", "acme-staffing", fetchMock);
+
+    return client.getJobCandidates("job1").then((candidates) => {
+      expect(candidates[0].ranking).toBe("B");
+      expect(candidates[0].listIds).toEqual(["728668", "900"]);
+      expect(candidates[1].ranking).toBe("");
+      expect(candidates[1].listIds).toEqual([]);
+    });
   });
 });
 
@@ -192,6 +215,8 @@ describe("LoxoClient#getSavedSearchCandidates", () => {
         email: "",
         phone: "555-0199",
         currentStageId: "",
+        ranking: "",
+        listIds: [],
       },
     ]);
   });

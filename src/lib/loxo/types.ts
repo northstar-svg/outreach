@@ -15,6 +15,12 @@ export interface LoxoCandidate {
   email: string;
   phone: string;
   currentStageId: string;
+  // Raw value of this account's custom "Ranking" dynamic field
+  // (custom_text_1), e.g. "A+" / "A" / "B" / "C" / "D"; "" when unset.
+  ranking: string;
+  // Person-list membership ids this candidate currently belongs to
+  // (stringified), [] when on no lists.
+  listIds: string[];
 }
 
 export interface LoxoWorkflowStage {
