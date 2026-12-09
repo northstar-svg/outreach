@@ -28,6 +28,10 @@ describe("LoxoClient#listOpenJobs", () => {
     expect((init as RequestInit).method).toBe("GET");
     const headers = new Headers((init as RequestInit).headers);
     expect(headers.get("Authorization")).toBe("Bearer test-api-key");
+    // Confirmed live: without this header, Loxo's edge routes the request
+    // to their marketing site's HTML 404 page instead of the real API
+    // controller — the browser-facing bug this test reproduces.
+    expect(headers.get("Accept")).toBe("application/json");
 
     expect(result).toEqual([
       { id: "1", title: "Senior Engineer", status: "Active" },

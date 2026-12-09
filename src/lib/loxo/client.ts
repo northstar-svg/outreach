@@ -125,6 +125,13 @@ export class LoxoClient {
   private async request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const headers = new Headers(options.headers);
     headers.set("Authorization", `Bearer ${this.apiKey}`);
+    // Required: without an explicit Accept header, Loxo's edge routes the
+    // request to their marketing site's HTML 404 catch-all instead of the
+    // real API controller — confirmed live against this account's API
+    // (see the diagnostic probe in the Dec 9 2026 production incident).
+    if (!headers.has("Accept")) {
+      headers.set("Accept", "application/json");
+    }
     if (options.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
     }
