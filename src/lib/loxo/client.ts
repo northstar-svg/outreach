@@ -192,8 +192,19 @@ export class LoxoClient {
   // which matches the stageNameById-by-id lookup already used in
   // /api/roles (stage IDs are shared across every job on this account).
   async listWorkflowStages(): Promise<LoxoWorkflowStage[]> {
-    const data = await this.request<{ result: LoxoWorkflowStage[] }>("/workflow_stages");
-    return data.result.map((s) => ({ id: String(s.id), name: s.name }));
+    const data = await this.request<unknown>("/workflow_stages");
+    const result =
+      data && typeof data === "object" && Array.isArray((data as { result?: unknown }).result)
+        ? (data as { result: LoxoWorkflowStage[] }).result
+        : null;
+    if (result === null) {
+      console.error("loxo_unexpected_shape", {
+        endpoint: "/workflow_stages",
+        bodyPreview: JSON.stringify(data).slice(0, 500),
+      });
+      throw new Error("Unexpected response shape from Loxo workflow_stages endpoint");
+    }
+    return result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 
   // Ruling (unverified write semantics): this account's data shows pipeline

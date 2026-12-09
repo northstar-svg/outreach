@@ -152,6 +152,31 @@ describe("LoxoClient#listWorkflowStages", () => {
       { id: "270732", name: "Longlist" },
     ]);
   });
+
+  // Production incident, round 2: the MCP connector's response for this
+  // endpoint (used to confirm the { result: [...] } shape above) evidently
+  // normalizes the payload differently than Loxo's raw REST API does for a
+  // real personal-API-key request — the deployed app crashed with
+  // "Cannot read properties of undefined (reading 'map')" instead of a
+  // clean, catchable error. An unrecognized shape must log enough to
+  // diagnose it and fail loudly with a typed error, never crash the
+  // request with an unhandled TypeError.
+  it("logs the real response shape and throws a clear error when the body isn't { result: [...] }", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse([{ id: 270731, name: "Applied" }]),
+    );
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    await expect(client.listWorkflowStages()).rejects.toThrow(
+      /unexpected response shape/i,
+    );
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      "loxo_unexpected_shape",
+      expect.objectContaining({ endpoint: "/workflow_stages" }),
+    );
+    consoleErrorSpy.mockRestore();
+  });
 });
 
 describe("LoxoClient#moveCandidateStage", () => {
