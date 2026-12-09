@@ -191,19 +191,38 @@ export class LoxoClient {
   // workflow_id returns the account's single shared job-pipeline workflow,
   // which matches the stageNameById-by-id lookup already used in
   // /api/roles (stage IDs are shared across every job on this account).
-  async listWorkflowStages(): Promise<LoxoWorkflowStage[]> {
-    const data = await this.request<unknown>("/workflow_stages");
-    const result =
-      data && typeof data === "object" && Array.isArray((data as { result?: unknown }).result)
-        ? (data as { result: LoxoWorkflowStage[] }).result
+  // Every "list" endpoint below was originally coded to expect a
+  // { result: [...] } envelope, inferred from the MCP connector's output —
+  // confirmed live (Dec 9 2026 production incident) to NOT match Loxo's
+  // real REST response for workflow_stages, which is a bare array. The
+  // connector evidently normalizes this differently than the raw REST API
+  // does for a real personal-API-key request. Rather than assume every
+  // other "{ result: [...] }"-shaped call below is also silently wrong
+  // (unconfirmed — this session can only verify what a real request has
+  // actually hit so far), this helper accepts EITHER shape for all of
+  // them: a bare array is used directly, a { result: [...] } envelope is
+  // unwrapped, and anything else logs the real body and fails loudly
+  // instead of crashing with an unhandled TypeError — the actual failure
+  // mode this guards against.
+  private extractListResult<T>(data: unknown, endpoint: string): T[] {
+    const result = Array.isArray(data)
+      ? (data as T[])
+      : data && typeof data === "object" && Array.isArray((data as { result?: unknown }).result)
+        ? (data as { result: T[] }).result
         : null;
     if (result === null) {
       console.error("loxo_unexpected_shape", {
-        endpoint: "/workflow_stages",
+        endpoint,
         bodyPreview: JSON.stringify(data).slice(0, 500),
       });
-      throw new Error("Unexpected response shape from Loxo workflow_stages endpoint");
+      throw new Error(`Unexpected response shape from Loxo ${endpoint} endpoint`);
     }
+    return result;
+  }
+
+  async listWorkflowStages(): Promise<LoxoWorkflowStage[]> {
+    const data = await this.request<unknown>("/workflow_stages");
+    const result = this.extractListResult<LoxoWorkflowStage>(data, "/workflow_stages");
     return result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 
@@ -242,8 +261,9 @@ export class LoxoClient {
   // instead returns only membership rows, this will need a second,
   // per-person detail fetch added.
   async listSavedSearches(): Promise<LoxoSavedSearch[]> {
-    const data = await this.request<{ result: LoxoSavedSearch[] }>("/person_lists");
-    return data.result.map((s) => ({ id: String(s.id), name: s.name }));
+    const data = await this.request<unknown>("/person_lists");
+    const result = this.extractListResult<LoxoSavedSearch>(data, "/person_lists");
+    return result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 
   async getSavedSearchCandidates(searchId: string): Promise<LoxoCandidate[]> {
@@ -285,12 +305,16 @@ export class LoxoClient {
 
   private getRespondedActivityTypeId(): Promise<string | null> {
     if (this.respondedActivityTypeIdPromise === null) {
-      this.respondedActivityTypeIdPromise = this.request<{
-        result: Array<{ id: number | string; key: string }>;
-      }>("/activity_types").then((data) => {
-        const match = data.result.find((a) => a.key === "responded");
-        return match ? String(match.id) : null;
-      });
+      this.respondedActivityTypeIdPromise = this.request<unknown>("/activity_types").then(
+        (data) => {
+          const result = this.extractListResult<{ id: number | string; key: string }>(
+            data,
+            "/activity_types",
+          );
+          const match = result.find((a) => a.key === "responded");
+          return match ? String(match.id) : null;
+        },
+      );
     }
     return this.respondedActivityTypeIdPromise;
   }
@@ -319,10 +343,12 @@ export class LoxoClient {
     if (activityTypeId === null) return new Set();
 
     const query = `person_id:(${numericPersonIds.join(" OR ")}) AND activity_type_id:${activityTypeId}`;
-    const data = await this.request<{ result: Array<{ person_id: number | string }> }>(
-      `/person_events?query=${encodeURIComponent(query)}`,
+    const data = await this.request<unknown>(`/person_events?query=${encodeURIComponent(query)}`);
+    const result = this.extractListResult<{ person_id: number | string }>(
+      data,
+      "/person_events",
     );
-    return new Set(data.result.map((e) => String(e.person_id)));
+    return new Set(result.map((e) => String(e.person_id)));
   }
 
   // Campaign enrollment is keyed by person_id (confirmed), not the
@@ -389,10 +415,14 @@ export class LoxoClient {
   // clear per-person failure instead of a confusing 404 from a DELETE that
   // never happened.
   async removePersonFromList(personId: string, listId: string): Promise<void> {
-    const data = await this.request<{
-      result: Array<{ id: number | string; person_list_id: number | string }>;
-    }>(`/person_list_items?person_id=${encodeURIComponent(personId)}`);
-    const membership = data.result.find((row) => String(row.person_list_id) === listId);
+    const data = await this.request<unknown>(
+      `/person_list_items?person_id=${encodeURIComponent(personId)}`,
+    );
+    const result = this.extractListResult<{ id: number | string; person_list_id: number | string }>(
+      data,
+      "/person_list_items",
+    );
+    const membership = result.find((row) => String(row.person_list_id) === listId);
     if (!membership) {
       throw new Error(`Person ${personId} is not a member of that list`);
     }
@@ -434,16 +464,17 @@ export class LoxoClient {
   }
 
   async listUsers(): Promise<NamedOption[]> {
-    const data = await this.request<{ result: Array<{ id: number | string; name: string }> }>(
-      "/users",
-    );
-    return data.result.map((u) => ({ id: String(u.id), name: u.name }));
+    const data = await this.request<unknown>("/users");
+    const result = this.extractListResult<{ id: number | string; name: string }>(data, "/users");
+    return result.map((u) => ({ id: String(u.id), name: u.name }));
   }
 
   async listJobStatuses(): Promise<NamedOption[]> {
-    const data = await this.request<{ result: Array<{ id: number | string; name: string }> }>(
+    const data = await this.request<unknown>("/job_statuses");
+    const result = this.extractListResult<{ id: number | string; name: string }>(
+      data,
       "/job_statuses",
     );
-    return data.result.map((s) => ({ id: String(s.id), name: s.name }));
+    return result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 }

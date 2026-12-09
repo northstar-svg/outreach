@@ -132,14 +132,21 @@ describe("LoxoClient#listWorkflowStages", () => {
   // stageNameById-by-id lookup in /api/roles, which already assumed stage
   // IDs are shared across every job). The previous /jobs/{id}/workflow_stages
   // nesting was a real 404 on Loxo's API, not an edge-routing artifact.
-  it("parses the { result: [...] } shape from the account-wide endpoint", async () => {
+  //
+  // Production incident, round 2: the real REST response is a BARE ARRAY,
+  // not the { result: [...] } envelope the MCP connector's output showed
+  // for this same account/endpoint when used to confirm the shape above —
+  // the connector evidently normalizes this differently than Loxo's raw
+  // REST API does for a real personal-API-key request (logged
+  // loxo_unexpected_shape bodyPreview confirmed the exact bare-array
+  // shape). Both shapes are accepted below so a future account/connector
+  // discrepancy degrades gracefully instead of crashing again.
+  it("parses a bare array response (the real REST shape)", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({
-        result: [
-          { id: 270731, name: "Applied" },
-          { id: 270732, name: "Longlist" },
-        ],
-      }),
+      jsonResponse([
+        { id: 270731, name: "Applied" },
+        { id: 270732, name: "Longlist" },
+      ]),
     );
 
     const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
@@ -153,19 +160,24 @@ describe("LoxoClient#listWorkflowStages", () => {
     ]);
   });
 
-  // Production incident, round 2: the MCP connector's response for this
-  // endpoint (used to confirm the { result: [...] } shape above) evidently
-  // normalizes the payload differently than Loxo's raw REST API does for a
-  // real personal-API-key request — the deployed app crashed with
-  // "Cannot read properties of undefined (reading 'map')" instead of a
-  // clean, catchable error. An unrecognized shape must log enough to
-  // diagnose it and fail loudly with a typed error, never crash the
-  // request with an unhandled TypeError.
-  it("logs the real response shape and throws a clear error when the body isn't { result: [...] }", async () => {
-    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("also parses a { result: [...] } wrapped response, in case an account/connector ever returns it", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse([{ id: 270731, name: "Applied" }]),
+      jsonResponse({ result: [{ id: 270731, name: "Applied" }] }),
     );
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.listWorkflowStages();
+
+    expect(result).toEqual([{ id: "270731", name: "Applied" }]);
+  });
+
+  // An unrecognized shape (neither a bare array nor { result: [...] }) must
+  // log enough to diagnose it and fail loudly with a typed error, never
+  // crash the request with an unhandled TypeError — this is what actually
+  // happened in production before this defensive check existed.
+  it("logs the real response shape and throws a clear error for a genuinely unrecognized shape", async () => {
+    const consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ unexpected: "shape" }));
     const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
 
     await expect(client.listWorkflowStages()).rejects.toThrow(
@@ -218,6 +230,18 @@ describe("LoxoClient#listSavedSearches", () => {
       { id: "743914", name: "AI Engineer - Rivio" },
       { id: "743993", name: "AI/ML, Drawbridge" },
     ]);
+  });
+
+  // Same defensive-shape handling as listWorkflowStages — see its Ruling.
+  it("also parses a bare array response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse([{ id: 743914, name: "AI Engineer - Rivio" }]),
+    );
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.listSavedSearches();
+
+    expect(result).toEqual([{ id: "743914", name: "AI Engineer - Rivio" }]);
   });
 });
 
@@ -506,6 +530,56 @@ describe("LoxoClient#searchCandidates", () => {
     expect(url.searchParams.getAll("job_status_ids[]")).toEqual(["5"]);
     expect(url.searchParams.getAll("workflow_stage_ids[]")).toEqual(["9"]);
     expect(url.searchParams.get("exclude_rejected")).toBe("true");
+  });
+});
+
+describe("LoxoClient#listUsers", () => {
+  it("requests /users and parses the { result: [...] } shape", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ result: [{ id: 1, name: "Jamie Lee" }] }),
+    );
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.listUsers();
+
+    const [url] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://app.loxo.co/api/acme-staffing/users");
+    expect(result).toEqual([{ id: "1", name: "Jamie Lee" }]);
+  });
+
+  // Same defensive-shape handling as listWorkflowStages — see its Ruling.
+  it("also parses a bare array response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([{ id: 1, name: "Jamie Lee" }]));
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.listUsers();
+
+    expect(result).toEqual([{ id: "1", name: "Jamie Lee" }]);
+  });
+});
+
+describe("LoxoClient#listJobStatuses", () => {
+  it("requests /job_statuses and parses the { result: [...] } shape", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({ result: [{ id: 5, name: "Active" }] }),
+    );
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.listJobStatuses();
+
+    const [url] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://app.loxo.co/api/acme-staffing/job_statuses");
+    expect(result).toEqual([{ id: "5", name: "Active" }]);
+  });
+
+  // Same defensive-shape handling as listWorkflowStages — see its Ruling.
+  it("also parses a bare array response", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([{ id: 5, name: "Active" }]));
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    const result = await client.listJobStatuses();
+
+    expect(result).toEqual([{ id: "5", name: "Active" }]);
   });
 });
 
