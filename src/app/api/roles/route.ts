@@ -14,17 +14,20 @@ export async function GET(request: Request) {
       isOpenJobStatus(job.status, OPEN_STATUS_VALUES)
     );
 
+    // Workflow stages are an agency-wide resource (one shared job-pipeline
+    // workflow, not per-job — see the Ruling on listWorkflowStages), so
+    // fetch once and reuse for every job instead of repeating an identical
+    // call per job.
+    const stages = await client.listWorkflowStages();
+    const stageNameById = Object.fromEntries(stages.map((s) => [s.id, s.name]));
+
     const roles = await Promise.all(
       jobs.map(async (job) => {
-        const [candidates, stages, campaigns] = await Promise.all([
+        const [candidates, campaigns] = await Promise.all([
           client.getJobCandidates(job.id),
-          client.listWorkflowStages(job.id),
           client.listCampaigns(job.id),
         ]);
 
-        const stageNameById = Object.fromEntries(
-          stages.map((s) => [s.id, s.name])
-        );
         const stageCounts: Record<string, number> = {};
         for (const candidate of candidates) {
           const name =

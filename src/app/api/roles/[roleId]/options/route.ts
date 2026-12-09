@@ -24,7 +24,7 @@ export async function GET(
     const [savedSearches, campaigns, workflowStages] = await Promise.all([
       client.listSavedSearches(),
       client.listCampaigns(),
-      client.listWorkflowStages(roleId),
+      client.listWorkflowStages(),
     ]);
 
     // The three filter/add-to-job lookups below are new, additive options —

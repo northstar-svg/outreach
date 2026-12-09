@@ -186,10 +186,13 @@ export class LoxoClient {
     return data.candidates.map(parseCandidate);
   }
 
-  async listWorkflowStages(jobId: string): Promise<LoxoWorkflowStage[]> {
-    const data = await this.request<{ result: LoxoWorkflowStage[] }>(
-      `/jobs/${encodeURIComponent(jobId)}/workflow_stages`,
-    );
+  // Confirmed live (Dec 9 2026 production incident): workflow stages are an
+  // agency-wide resource, not nested under a job — calling with no
+  // workflow_id returns the account's single shared job-pipeline workflow,
+  // which matches the stageNameById-by-id lookup already used in
+  // /api/roles (stage IDs are shared across every job on this account).
+  async listWorkflowStages(): Promise<LoxoWorkflowStage[]> {
+    const data = await this.request<{ result: LoxoWorkflowStage[] }>("/workflow_stages");
     return data.result.map((s) => ({ id: String(s.id), name: s.name }));
   }
 

@@ -125,7 +125,14 @@ describe("LoxoClient#getJobCandidates", () => {
 });
 
 describe("LoxoClient#listWorkflowStages", () => {
-  it("parses the { result: [...] } shape", async () => {
+  // Confirmed live (Dec 9 2026 production incident): workflow_stages_index
+  // is an agency-wide resource with no job scoping at all — calling it
+  // with no workflow_id returns "the job pipeline workflow" (this
+  // account's single shared pipeline, matching the existing
+  // stageNameById-by-id lookup in /api/roles, which already assumed stage
+  // IDs are shared across every job). The previous /jobs/{id}/workflow_stages
+  // nesting was a real 404 on Loxo's API, not an edge-routing artifact.
+  it("parses the { result: [...] } shape from the account-wide endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({
         result: [
@@ -136,12 +143,10 @@ describe("LoxoClient#listWorkflowStages", () => {
     );
 
     const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
-    const result = await client.listWorkflowStages("job-42");
+    const result = await client.listWorkflowStages();
 
     const [url] = fetchMock.mock.calls[0];
-    expect(String(url)).toBe(
-      "https://app.loxo.co/api/acme-staffing/jobs/job-42/workflow_stages",
-    );
+    expect(String(url)).toBe("https://app.loxo.co/api/acme-staffing/workflow_stages");
     expect(result).toEqual([
       { id: "270731", name: "Applied" },
       { id: "270732", name: "Longlist" },
@@ -520,14 +525,14 @@ describe("LoxoClient error handling", () => {
 
     let caught: unknown;
     try {
-      await client.listWorkflowStages("job-42");
+      await client.listWorkflowStages();
     } catch (error) {
       caught = error;
     }
 
     expect(caught).toBeInstanceOf(LoxoApiError);
     expect((caught as LoxoApiError).url).toBe(
-      "https://app.loxo.co/api/acme-staffing/jobs/job-42/workflow_stages",
+      "https://app.loxo.co/api/acme-staffing/workflow_stages",
     );
   });
 });
