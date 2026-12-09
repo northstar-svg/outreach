@@ -513,4 +513,21 @@ describe("LoxoClient error handling", () => {
     expect(apiError.status).toBe(500);
     expect(apiError.body).toBe("internal server error");
   });
+
+  it("carries the exact request URL that failed, so logs can identify the broken endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("not found", { status: 404 }));
+    const client = new LoxoClient("test-api-key", "acme-staffing", fetchMock);
+
+    let caught: unknown;
+    try {
+      await client.listWorkflowStages("job-42");
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(LoxoApiError);
+    expect((caught as LoxoApiError).url).toBe(
+      "https://app.loxo.co/api/acme-staffing/jobs/job-42/workflow_stages",
+    );
+  });
 });

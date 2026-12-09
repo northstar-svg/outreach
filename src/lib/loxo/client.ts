@@ -24,24 +24,28 @@ const DEFAULT_BASE_URL = "https://app.loxo.co/api";
 export class LoxoAuthError extends Error {
   readonly status: number;
   readonly body: string;
+  readonly url: string;
 
-  constructor(status: number, body: string) {
+  constructor(status: number, body: string, url = "unknown") {
     super(`Loxo API authentication failed (status ${status}): ${body}`);
     this.name = "LoxoAuthError";
     this.status = status;
     this.body = body;
+    this.url = url;
   }
 }
 
 export class LoxoApiError extends Error {
   readonly status: number;
   readonly body: string;
+  readonly url: string;
 
-  constructor(status: number, body: string) {
+  constructor(status: number, body: string, url = "unknown") {
     super(`Loxo API request failed (status ${status}): ${body}`);
     this.name = "LoxoApiError";
     this.status = status;
     this.body = body;
+    this.url = url;
   }
 }
 
@@ -136,7 +140,8 @@ export class LoxoClient {
       headers.set("Content-Type", "application/json");
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+    const url = `${this.baseUrl}${path}`;
+    const response = await this.fetchImpl(url, {
       ...options,
       method: options.method ?? "GET",
       headers,
@@ -145,9 +150,9 @@ export class LoxoClient {
     if (!response.ok) {
       const body = await response.text();
       if (response.status === 401 || response.status === 403) {
-        throw new LoxoAuthError(response.status, body);
+        throw new LoxoAuthError(response.status, body, url);
       }
-      throw new LoxoApiError(response.status, body);
+      throw new LoxoApiError(response.status, body, url);
     }
 
     if (response.status === 204) {

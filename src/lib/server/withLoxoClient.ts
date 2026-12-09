@@ -74,7 +74,11 @@ export async function withLoxoClient(
       // output, which is the only audit trail this app has for "a Loxo
       // call failed server-side" (as opposed to a validation error, which
       // is the caller's problem, not worth logging here).
-      console.error("loxo_api_error", { status: error.status, message: error.message });
+      console.error("loxo_api_error", {
+        status: error.status,
+        url: error.url,
+        message: error.message,
+      });
       return Response.json(
         { error: `Loxo request failed (status ${error.status}). Please try again.` },
         { status: 502 }
